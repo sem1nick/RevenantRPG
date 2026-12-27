@@ -397,8 +397,9 @@ nav button.nw::after{content:'';display:inline-block;width:8px;height:8px;border
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let P={chars:[],decks:{},sel:null};
 let S={chars:[],cards:[],decks:{},cache:{},sel:null,rev:{items:{}},patches:[]},view='decks',deckMode='list',ed=null,dr=false,hov=null,blf=null,blq='',blv='list',pendAct=null,impDeckTarget=null;
-const HOVER=matchMedia('(hover:hover)').matches,DM=localStorage.getItem('ygo-dm')=='1';
-let SHOWDM=DM||location.hash=='#mestre';
+const MASTER_SETUP=location.protocol=='file:'||location.hostname=='localhost'||location.hostname=='127.0.0.1';
+const HOVER=matchMedia('(hover:hover)').matches,DM=MASTER_SETUP&&localStorage.getItem('ygo-dm')=='1';
+let SHOWDM=DM||(MASTER_SETUP&&location.hash=='#mestre');
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2800)}
 const uid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
 
@@ -1050,7 +1051,7 @@ const ACT={
  expdb:async()=>{toast('Preparando a base de cartas…');try{const db=await loadDB(),rec=await kv.get('DB').catch(()=>null);
   const ok=await saveFile(new Blob([JSON.stringify({ver:(rec&&rec.ver)||'',cards:db})],{type:'application/json'}),'cartas.json','Base de cartas JSON','.json','application/json');
   if(ok)toast('cartas.json salvo.')}catch(e){toast('Falha: '+e.message)}},
- dm:()=>{localStorage.setItem('ygo-dm',DM?'0':'1');location.reload()},
+ dm:()=>{if(!MASTER_SETUP)return toast('O modo mestre só pode ser ativado na cópia local.');localStorage.setItem('ygo-dm',DM?'0':'1');location.reload()},
  sel:v=>{const c=S.chars.find(x=>x.id==v);S.sel=v;dr=false;save();render();if(c&&!isUnlocked(c))unlockModal(v,'deck')},
  gal:v=>{const[id,op]=v.split('|'),c=S.chars.find(x=>x.id==id);if(!c||!(c.imgs||[]).length)return;const n=c.imgs.length,i=op[0]=='='?+op.slice(1):((c.i||0)+ +op+n)%n;c.i=i;save();
   $$('.gal[data-c="'+id+'"]').forEach(g=>{const im=g.querySelector('img.port');if(im)im.src=imgUrl(c.imgs[i]);g.querySelectorAll('.dots i').forEach((d,j)=>d.classList.toggle('on',j==i))});
@@ -1157,7 +1158,7 @@ document.addEventListener('change',async e=>{const t=e.target;
   if(DM){await adopt(j,true);S={chars:[],cards:[],decks:{},cache:{},sel:null,rev:{items:{}},patches:[],...j};S.cards.forEach(migCard);await loadRefs();save();render();toast('Dados do mestre importados.')}
   else{if(j.scope!='player')return toast('Esse arquivo não contém os seus dados pessoais.');await adopt(j,true);const remote=S.chars.filter(c=>c.pub),oldPids=new Set(Object.keys(P.decks||{})),baseDecks={...S.decks};for(const id of oldPids)delete baseDecks[id];P={chars:(Array.isArray(j.chars)?j.chars:[]).map(c=>({...c,local:true,pub:undefined})),decks:j.decks||{},sel:P.sel};const unique=new Map(remote.map(c=>[c.id,c]));for(const c of P.chars)if(!unique.has(c.id))unique.set(c.id,c);S.chars=[...unique.values()];S.decks={...baseDecks,...P.decks};S.mod=Object.fromEntries(Object.keys(P.decks).map(id=>[id,1]));if(j.cache)Object.assign(S.cache,j.cache);save();render();toast('Seus personagens e decks locais foram importados.')}}catch(x){toast('Arquivo inválido.')}t.value=''}});
 
-addEventListener('hashchange',()=>{SHOWDM=DM||location.hash=='#mestre';render()});
+addEventListener('hashchange',()=>{SHOWDM=DM||(MASTER_SETUP&&location.hash=='#mestre');render()});
 function render(){
  if(view=='make'&&!DM)view='decks';
  $$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v==view));
@@ -1166,7 +1167,7 @@ function render(){
  $('#app').classList.toggle('wide',view=='make');
  $('#app').innerHTML=({decks:vDecks,lib:vLib,ban:vBan,patch:vPatch,sheet:vSheet,make:vMake})[view]();
  $('#archl').innerHTML=archs().map(a=>`<option value="${esc(a)}">`).join('');
- $('.dmo').forEach(b=>b.style.display=((b.id=='dmb'||b.dataset.a=='expdb')?SHOWDM:DM)?'':'none');$('.pvo').forEach(b=>b.style.display=DM?'none':'');
+ Array.from(document.querySelectorAll('.dmo')).forEach(b=>b.style.display=((b.id=='dmb'||b.dataset.a=='expdb')?SHOWDM:DM)?'':'none');$('.pvo').forEach(b=>b.style.display=DM?'none':'');
  hov=null;const hp=$('#hp');if(hp)hp.innerHTML='';
  if(view=='patch'&&latestP())localStorage.setItem('ygo-seen',latestP());
  $('nav [data-v=patch]').classList.toggle('nw',(DM?pendN()>0:!!hasNewP())&&view!='patch');
