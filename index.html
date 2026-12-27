@@ -375,15 +375,15 @@ nav button.nw::after{content:'';display:inline-block;width:8px;height:8px;border
   <h1><img class="logo" src="icon.svg" alt="" width="30" height="30">Yugioh Revenant</h1>
   <button class="hamb" id="menutoggle" type="button" data-a="menu" aria-controls="mainnav" aria-expanded="false" aria-label="Abrir menu"><i></i><i></i><i></i></button>
   <nav id="mainnav">
-    <button data-a="nav" data-v="decks">Decks</button>
-    <button data-a="nav" data-v="sheet">Fichas</button>
+    <button data-a="nav" data-v="decks">Deck</button>
+    <button data-a="nav" data-v="sheet">Personagem</button>
     <button data-a="nav" data-v="lib">Biblioteca</button>
     <button data-a="nav" data-v="ban">Banlist</button>
     <button data-a="nav" data-v="patch">Patch Notes</button>
     <button class="dmonly" data-a="nav" data-v="make" style="display:none">Criar carta</button>
   </nav>
   <div class="row"><button class="pri" data-a="save">Salvar</button>
-   <details class="more"><summary>Dados</summary><div class="mm"><button data-a="exp">Baixar dados</button><button data-a="imp">Importar dados</button><button class="dmo" data-a="expdb">Baixar cartas.json</button><button class="dmo" data-a="dm" id="dmb"></button></div></details>
+   <details class="more"><summary>Dados</summary><div class="mm"><button data-a="exp">Baixar dados</button><button data-a="imp">Importar dados</button><button class="pvo dng" data-a="resetLocal" style="display:none">Apagar dados de teste deste navegador</button><button class="dmo" data-a="expdb">Baixar cartas.json</button><button class="dmo" data-a="dm" id="dmb"></button></div></details>
    <input type="file" id="impf" accept=".json" hidden><input type="file" id="impdeckf" accept=".json,application/json" hidden></div>
 </header>
 <main id="app"></main>
@@ -395,6 +395,7 @@ nav button.nw::after{content:'';display:inline-block;width:8px;height:8px;border
 <script>
 
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let P={chars:[],decks:{},sel:null};
 let S={chars:[],cards:[],decks:{},cache:{},sel:null,rev:{items:{}},patches:[]},view='decks',deckMode='list',ed=null,dr=false,hov=null,blf=null,blq='',blv='list',pendAct=null,impDeckTarget=null;
 const HOVER=matchMedia('(hover:hover)').matches,DM=localStorage.getItem('ygo-dm')=='1';
 let SHOWDM=DM||location.hash=='#mestre';
@@ -406,8 +407,9 @@ const kvdb=()=>kvdb.p||(kvdb.p=new Promise((ok,no)=>{const r=indexedDB.open('yug
 const kv={async get(k){const d=await kvdb();return new Promise(ok=>{const q=d.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>ok(q.result);q.onerror=()=>ok(undefined)})},
  async set(k,v){const d=await kvdb();return new Promise((ok,no)=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=ok;t.onerror=()=>no(t.error)})},
  async del(k){const d=await kvdb();return new Promise(ok=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').delete(k);t.oncomplete=ok;t.onerror=ok})}};
-const persist=()=>({...S,chars:DM?S.chars:S.chars.filter(c=>!c.pub),cards:DM?S.cards:S.cards.filter(c=>!c.pub),rev:DM?S.rev:{items:{}},patches:DM?S.patches:[]});
-let svT;const doSave=()=>{clearTimeout(svT);return kv.set('S',persist())};
+const persist=()=>({...S});
+const persistPlayer=()=>{const decks={...P.decks};for(const id of Object.keys(S.mod||{}))if(S.decks[id])decks[id]=JSON.parse(JSON.stringify(S.decks[id]));P={chars:P.chars,decks,sel:S.sel};return P};
+let svT;const doSave=()=>{clearTimeout(svT);return kv.set(DM?'S':'P',DM?persist():persistPlayer())};
 const save=()=>{clearTimeout(svT);svT=setTimeout(()=>doSave().catch(()=>toast('Não foi possível salvar neste navegador.')),300)};
 addEventListener('pagehide',()=>{doSave().catch(()=>{})});document.addEventListener('visibilitychange',()=>{if(document.hidden)doSave().catch(()=>{})});
 
@@ -416,16 +418,17 @@ const UNL=new Set(JSON.parse(sessionStorage.getItem('ygo-unl')||'[]'));
 const saveUnl=()=>{try{sessionStorage.setItem('ygo-unl',JSON.stringify([...UNL]))}catch(e){}};
 const getMyChar=()=>{try{return JSON.parse(localStorage.getItem('ygo-mychar')||'null')}catch(e){return null}};
 const setMyChar=(c,on)=>{if(!on){localStorage.removeItem('ygo-mychar');return}if(!c)return;try{localStorage.setItem('ygo-mychar',JSON.stringify({id:c.id,h:c.pwHash||''}))}catch(e){}};
-const isMyChar=c=>{const m=getMyChar();return!!(c&&c.pwHash&&m&&m.id===c.id&&m.h===c.pwHash)};
+const isMyChar=c=>{if(c&&c.local)return true;const m=getMyChar();return!!(c&&c.pwHash&&m&&m.id===c.id&&m.h===c.pwHash)};
 const hasPw=c=>!!(c&&c.pwHash);
-const isUnlocked=c=>!!c&&(DM||(hasPw(c)&&(UNL.has(c.id)||isMyChar(c))));
+const accessKey=c=>c&&c.id+'|'+c.pwHash;
+const isUnlocked=c=>!!c&&(DM||c.local||(hasPw(c)&&(UNL.has(accessKey(c))||isMyChar(c))));
 async function hashPw(id,pw){const txt=`revenant:${id}:${pw}`;
  if(globalThis.crypto&&crypto.subtle){const buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(txt));return[...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('')}
  /* fallback simples para contextos HTTP sem crypto.subtle */
  let h1=0xdeadbeef,h2=0x41c6ce57;for(let i=0;i<txt.length;i++){const ch=txt.charCodeAt(i);h1=Math.imul(h1^ch,2654435761);h2=Math.imul(h2^ch,1597334677)}
  h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
  return'f:'+((h2>>>0).toString(16).padStart(8,'0'))+((h1>>>0).toString(16).padStart(8,'0'))}
-const checkPw=async(c,pw)=>!c||!c.pwHash||((await hashPw(c.id,pw))===c.pwHash);
+const checkPw=async(c,pw)=>!!(c&&c.pwHash&&String(pw||'').length&&((await hashPw(c.id,String(pw)))===c.pwHash));
 
 /* ---------- histórico das últimas 15 cartas pesquisadas ---------- */
 let HIST=(()=>{try{const a=JSON.parse(localStorage.getItem('ygo-hist')||'[]');return Array.isArray(a)?a.slice(0,15):[]}catch(e){return[]}})();
@@ -576,24 +579,24 @@ function deckHTML(c){
  const d=deckOf(c.id),can=isUnlocked(c),my=isMyChar(c);
  const ord=ids=>[...ids].filter(getCard).sort((a,b)=>{const x=getCard(a),y=getCard(b);return FR.indexOf(x.frame)-FR.indexOf(y.frame)||x.name.localeCompare(y.name)});
  const grid=ids=>ids.length?`<div class="dg">${ord(ids).map(id=>cimg(getCard(id))).join('')}</div>`:'<p class="mu">Vazio.</p>';
- return`<div class="top"><div><h2>Deck de ${esc(c.name)}</h2>${my?'<span class="tag" style="border-color:#2a9d5c;color:#6fd69a">Meu personagem</span>':''}</div><div class="row"><button data-a="decklist">← Personagens</button><button data-a="mkdeck">Criar deck</button>${can?`<button class="pri" data-a="drawer">${dr?'Fechar biblioteca':'Adicionar cartas'}</button><button data-a="expdeck" data-v="${c.id}">Exportar deck</button><button data-a="impdeck" data-v="${c.id}">Importar deck</button><button data-a="save">Salvar deck</button><button data-a="clear">Limpar deck</button>`:''}</div></div>
+ return`<div class="top"><div><h2>Deck de ${esc(c.name)}</h2>${my?'<span class="tag" style="border-color:#2a9d5c;color:#6fd69a">Meu personagem</span>':''}</div><div class="row"><button data-a="decklist">← Personagem</button><button data-a="mkdeck">Criar deck</button>${can?`<button class="pri" data-a="drawer">${dr?'Fechar biblioteca':'Adicionar cartas'}</button><button data-a="expdeck" data-v="${c.id}">Exportar deck</button><button data-a="impdeck" data-v="${c.id}">Importar deck</button><button data-a="save">Salvar deck</button><button data-a="clear">Limpar deck</button>`:''}</div></div>
  ${!can?`<div class="lkbox"><b>Deck protegido por senha</b><p>Digite a senha de <b>${esc(c.name)}</b> para ver e editar este deck.</p><button class="pri" data-a="unlock" data-v="${c.id}|deck">Digitar senha</button></div>`:`
  <div class="row"><label class="mu">Formato <select id="dfmt">${d.fmt?'':'<option value=""></option>'}${['TCG','VIN','REV'].map(k=>`<option value="${k}" ${k==d.fmt?'selected':''}>${FMTS[k]}</option>`).join('')}</select></label>${d.fmt=='VIN'?'<span class="mu">Sem banlist: até 3 cópias (o limite das cartas custom continua valendo).</span>':''}${!DM&&hasPw(c)?(my?`<button data-a="clrMy">Esquecer meu personagem</button>`:`<button data-a="setMy" data-v="${c.id}">Marcar como meu personagem</button>`):''}</div>
  ${alertHTML(c)}
  <section><h3>Deck principal <small>${d.main.length} cartas</small></h3>${grid(d.main)}</section>
  <section><h3>Deck adicional <small>${d.extra.length} de 15</small></h3>${grid(d.extra)}</section>`}`}
 const drawDeck=()=>{const c=cur(),p=$('#deckp');if(c&&p){p.innerHTML=deckHTML(c);hydrate()}};
-const charBadge=c=>{if(DM)return hasPw(c)?'<span class="lkbadge open">Com senha</span>':'<span class="lkbadge nopw">Defina uma senha</span>';if(isMyChar(c))return'<span class="lkbadge me">Meu personagem</span>';return UNL.has(c.id)?'<span class="lkbadge open">Desbloqueado</span>':'<span class="lkbadge">🔒 Bloqueado</span>'};
+const charBadge=c=>{if(DM)return hasPw(c)?'<span class="lkbadge open">Com senha</span>':'<span class="lkbadge nopw">Defina uma senha</span>';if(isMyChar(c))return'<span class="lkbadge me">Meu personagem</span>';return isUnlocked(c)?'<span class="lkbadge open">Desbloqueado</span>':'<span class="lkbadge">🔒 Bloqueado</span>'};
 const deckCardHTML=c=>{const d=S.decks[c.id]||{main:[],extra:[]},can=isUnlocked(c),u=c.imgs&&c.imgs[0]?imgUrl(c.imgs[0]):'';
  return`<button class="deck-roster-card" data-a="opendeck" data-v="${c.id}"><span class="deck-face">${u?`<img src="${esc(u)}" alt="" loading="lazy">`:`<i>${esc((c.name||'?')[0])}</i>`}</span><span class="deck-roster-info"><b>${esc(c.name)}</b><small>${can?`${d.main.length} cartas principais · ${d.extra.length} adicionais`:'Toque para digitar a senha'}</small><span class="deck-roster-status">${can?'Deck liberado':'🔒 Protegido por senha'}</span></span></button>`};
 function vDecks(){
  const my=getMyChar(),myC=my&&S.chars.find(x=>x.id==my.id);
- if(!S.chars.length)return`<div class="empty"><p>Nenhum personagem disponível ainda.</p>${DM?'<button class="pri" data-a="newch">Criar primeiro personagem</button>':''}</div>`;
+ if(!S.chars.length)return`<div class="empty"><p>Nenhum personagem ainda.</p><button class="pri" data-a="newch">Criar personagem</button></div>`;
  if(deckMode=='list'){
-  return`<div class="top"><h2>Decks</h2><div class="row">${myC?`<button class="pri" data-a="gomy">Meu personagem (${esc(myC.name)})</button>`:''}<button class="${myC?'':'pri'}" data-a="mkdeck">Criar deck</button>${DM?'<button data-a="newch">Novo personagem</button>':''}</div></div>
+  return`<div class="top"><h2>Deck</h2><div class="row">${myC?`<button class="pri" data-a="gomy">Meu personagem (${esc(myC.name)})</button>`:''}<button class="${myC?'':'pri'}" data-a="mkdeck">Criar deck</button><button data-a="newch">Novo personagem</button></div></div>
   <div class="deck-roster" id="fcg">${S.chars.map(deckCardHTML).join('')}</div>`}
  const c=cur();
- if(!c)return`<div class="empty"><p>Nenhum personagem selecionado.</p><button class="pri" data-a="decklist">Ver personagens</button></div>`;
+ if(!c)return`<div class="empty"><p>Nenhum personagem selecionado.</p><button class="pri" data-a="decklist">Ver personagem</button></div>`;
  const can=isUnlocked(c);
  return`<div class="chips">${S.chars.map(x=>`<button class="chip ${x.id==c.id?'on':''}" data-a="sel" data-v="${x.id}">${x.imgs&&x.imgs[0]?`<img src="${imgUrl(x.imgs[0])}" alt="" decoding="async">`:`<i>${esc((x.name||'?')[0])}</i>`}${esc(x.name)}${!isUnlocked(x)?' 🔒':''}${can&&deckIssues(x,false).n?'<span class="dot" title="Deck com alertas"></span>':''}</button>`).join('')}</div>
  <div class="split"><aside class="stage">${galHTML(c,false)}
@@ -663,28 +666,28 @@ const fcHTML=c=>{const can=isUnlocked(c),my=isMyChar(c),d=S.decks[c.id]||{main:[
     ${c.lore?it(`<span class="k">Lore</span><p class="lore">${esc(c.lore)}</p>`):''}
     ${it(`<span class="k">Ficha</span><div id="shr-${c.id}">${sheetFieldsHTML(c,DM)}</div>${DM?`<div class="row" style="margin-top:6px"><button data-a="shadd" data-v="${c.id}">+ Campo</button></div>`:''}`)}
     ${it(`<span class="k">Deck${d.fmt?' · '+FMTS[d.fmt]:''}</span><div class="mini"><span class="pl">${d.main.length} + ${d.extra.length}</span>${ids.map(id=>`<div class="mc">${cimg(getCard(id),false,true)}</div>`).join('')}${all.length>8?`<span class="pl">+${all.length-8}</span>`:''}${na?`<span class="tg ban">${na} ${na==1?'alerta':'alertas'}</span>`:''}</div>`)}`}</div>
-  <div class="bnav">${can?`<button class="pri" data-a="opendeck" data-v="${c.id}">Abrir deck</button>`:`<button class="pri" data-a="unlock" data-v="${c.id}|deck">Criar / Ver deck</button>`}${can&&!DM&&hasPw(c)?(my?`<button data-a="clrMy">Esquecer</button>`:`<button data-a="setMy" data-v="${c.id}">Meu personagem</button>`):''}${DM?`<button data-a="edch" data-v="${c.id}">Editar</button>`:''}</div></div></div></article>`};
-const thHTML=c=>{const can=isUnlocked(c);return`<article class="fc th sheet-card" data-a="flip" data-v="${c.id}"><div class="front">${charBadge(c)}${galHTML(c,false)}<div class="cap"><b>${esc(c.name)}</b>${can&&nickOf(c)?`<span>“${esc(nickOf(c))}”</span>`:''}${can&&c.phrase?`<span class="ph">“${esc(c.phrase)}”</span>`:''}</div>${can&&c.fav?`<div class="hfav">${favImg(c,false)}</div>`:''}</div>${DM?`<button type="button" class="thdel dng" data-a="delch" data-v="${c.id}" aria-label="Excluir ${esc(c.name)}">×</button>`:''}</article>`};
+  <div class="bnav">${can?`<button class="pri" data-a="opendeck" data-v="${c.id}">Abrir deck</button>`:`<button class="pri" data-a="unlock" data-v="${c.id}|deck">Criar / Ver deck</button>`}${can&&!DM&&hasPw(c)?(my?`<button data-a="clrMy">Esquecer</button>`:`<button data-a="setMy" data-v="${c.id}">Meu personagem</button>`):''}${DM||c.local?`<button data-a="edch" data-v="${c.id}">Editar</button>`:''}</div></div></div></article>`};
+const thHTML=c=>{const can=isUnlocked(c);return`<article class="fc th sheet-card" data-a="flip" data-v="${c.id}"><div class="front">${charBadge(c)}${galHTML(c,false)}<div class="cap"><b>${esc(c.name)}</b>${can&&nickOf(c)?`<span>“${esc(nickOf(c))}”</span>`:''}${can&&c.phrase?`<span class="ph">“${esc(c.phrase)}”</span>`:''}</div>${can&&c.fav?`<div class="hfav">${favImg(c,false)}</div>`:''}</div>${DM||c.local?`<button type="button" class="thdel dng" data-a="delch" data-v="${c.id}" aria-label="Excluir ${esc(c.name)}">×</button>`:''}</article>`};
 function vSheet(){const my=getMyChar(),myC=my&&S.chars.find(x=>x.id==my.id);
- return`<div class="top"><h2>Fichas</h2><div class="row">${myC?`<button data-a="flip" data-v="${myC.id}">Meu personagem (${esc(myC.name)})</button>`:''}${DM?'<button class="pri" data-a="newch">Novo personagem</button>':''}</div></div>
- ${S.chars.length?`<div class="fcg sheet-grid" id="fcg">${S.chars.map(thHTML).join('')}</div>`:'<div class="empty">Nenhum personagem publicado ainda.</div>'}`}
+ return`<div class="top"><h2>Personagem</h2><div class="row">${myC?`<button data-a="flip" data-v="${myC.id}">Meu personagem (${esc(myC.name)})</button>`:''}<button class="pri" data-a="newch">Novo personagem</button></div></div>
+ ${S.chars.length?`<div class="fcg sheet-grid" id="fcg">${S.chars.map(thHTML).join('')}</div>`:'<div class="empty">Nenhum personagem criado ou publicado ainda.</div>'}`}
 function fitChars(){const g=$('#fcg');if(!g)return;const n=g.children.length,W=g.clientWidth||360,H=Math.max(260,innerHeight-(g.getBoundingClientRect().top||150)-14),gap=12;
  for(let w=240;w>=92;w-=4){const cols=Math.max(1,Math.floor((W+gap)/(w+gap)));if(Math.ceil(n/cols)*(w*1.467+gap)-gap<=H){g.style.setProperty('--cw',w+'px');return}}
  g.style.setProperty('--cw','92px')}
 function openProfile(id){const c=S.chars.find(x=>x.id==id),p=$('#pov');if(!c||!p)return;p.innerHTML=`<div class="pbk" data-a="pclose"></div>${fcHTML(c)}`;p.classList.add('on');hydrate();
  requestAnimationFrame(()=>requestAnimationFrame(()=>{const f=p.querySelector('.fc');f&&f.classList.add('open')}))}
 function closeProfile(){const p=$('#pov');if(p){p.classList.remove('on');p.innerHTML=''}}
-function editChar(id){if(!DM)return toast('Apenas o mestre pode editar personagens.');
+function editChar(id){if(!DM&&id&&!P.chars.some(c=>c.id==id))return toast('Você só pode editar os personagens que criou neste navegador.');
  ed=id?JSON.parse(JSON.stringify(S.chars.find(c=>c.id==id))):{id:null,name:'',age:'',nick:'',arch:'',phrase:'',fav:'',favId:'',lore:'',imgs:[],i:0,sheet:[],pwHash:''};
  ed.imgs=ed.imgs||[];if(!ed.nick&&ed.title)ed.nick=ed.title;
  modal(`<div class="bh"><h2>${id?'Editar':'Novo'} personagem</h2><button type="button" class="x" data-a="close" aria-label="Fechar criação de personagem">×</button></div><div class="fm" style="margin-top:12px">
   <div class="g2"><label><span>Nome</span><input id="cn" maxlength="60" value="${esc(ed.name)}"></label><label><span>Idade</span><input id="cg" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="3" value="${esc(ed.age)}"></label></div>
-  <div class="g2"><label><span>Alcunha</span><input id="ct" maxlength="60" value="${esc(ed.nick)}"></label><label><span>Arquétipo favorito</span><input id="ca" list="archl" maxlength="40" value="${esc(ed.arch)}"></label></div>
+  <div class="g2"><label><span>Alcunha de Duelista</span><input id="ct" maxlength="60" value="${esc(ed.nick)}"></label><label><span>Arquétipo favorito</span><input id="ca" list="archl" maxlength="40" value="${esc(ed.arch)}"></label></div>
   <label><span>Frase marcante</span><input id="cp" maxlength="160" value="${esc(ed.phrase)}"></label>
   <label><span>Carta favorita (digite para buscar na biblioteca)</span><input id="cfav" autocomplete="off" maxlength="80" value="${esc(ed.fav)}"></label><div id="favs" class="sugg"></div><div id="favp"></div>
-  <label><span>Lore</span><textarea id="cl" rows="5">${esc(ed.lore)}</textarea></label>
-  <div class="fsub"><label><span>Senha do personagem ${ed.pwHash?'(já definida — deixe vazio para manter)':'(obrigatória para proteger o personagem)'}</span><input id="cpw" type="password" autocomplete="new-password" placeholder="Nova senha"></label><p class="hint">Obrigatória para visitantes abrirem a ficha e editarem o deck. Deixe vazio para manter a senha atual.</p></div>
-  <label><span>Imagens do perfil (a primeira é o retrato)</span><input type="file" id="cfile" accept="image/*" multiple></label><div id="thumbs"></div>
+  <label><span>Informações adicionais</span><textarea id="cl" rows="5">${esc(ed.lore)}</textarea></label>
+  ${DM?`<div class="fsub"><label><span>Senha do personagem ${ed.pwHash?'(já definida — deixe vazio para manter)':'(obrigatória para proteger o personagem)'}</span><input id="cpw" type="password" autocomplete="new-password" placeholder="Nova senha"></label><p class="hint">Visitantes precisam dela para abrir detalhes e editar o deck. Deixe vazio para manter a senha atual.</p></div>`:`<p class="hint">Este personagem e seu deck ficam salvos apenas neste navegador.</p>`}
+  <label><span>Foto do personagem (a primeira é o retrato)</span><input type="file" id="cfile" accept="image/*" multiple></label><div id="thumbs"></div>
   <div class="row"><button class="pri" data-a="savech">Salvar</button><button data-a="close">Cancelar</button>${id?`<button class="dng" data-a="delch" data-v="${id}">Excluir</button>`:''}</div></div>`);thumbs();favPrev()}
 function favPrev(){const k=favOf(ed),p=$('#favp');if(p)p.innerHTML=ed.fav?`<div class="favsel">${k?`<div class="fi">${plain(cimg(k,false,true))}</div>`:''}<b>${esc(ed.fav)}</b><button type="button" data-a="favclr" aria-label="Remover">×</button></div>`:'';hydrate()}
 let fsT,SUG=[];
@@ -1007,7 +1010,7 @@ const ACT={
  unlock:v=>{const[id,after]=String(v||'').split('|');unlockModal(id,after)},
  dounlock:async v=>{const[id,after]=String(v||'').split('|'),c=S.chars.find(x=>x.id==id),pw=($('#upw')?.value||''),saveMy=!!$('#umy')?.checked;
   if(!c)return;if(!(await checkPw(c,pw)))return toast('Senha incorreta.');
-  UNL.add(c.id);saveUnl();if(saveMy)setMyChar(c,true);ACT.close();toast('Acesso liberado: '+c.name);
+  UNL.add(accessKey(c));saveUnl();if(saveMy)setMyChar(c,true);ACT.close();toast('Acesso liberado: '+c.name);
   if(after=='deck'){S.sel=c.id;view='decks';deckMode='edit';closeProfile();render()}
   else if(after=='expdeck'){exportDeck(c.id)}
   else if(after=='sheet'){render();openProfile(c.id)}
@@ -1064,21 +1067,19 @@ const ACT={
  src:v=>{lib.src=v;lib.showAllCus=false;render();($('#q')||{focus(){}}).focus()},
  clrf:()=>{lib.q='';lib.e='';lib.t='';lib.f=dflt();lib.list=[];lib.more=false;lib.msg='';lib.showAllCus=false;render()},
  more:()=>search(true),
- newch:()=>{if(!DM)return toast('Apenas o mestre pode criar personagens.');editChar()},
- edch:v=>{if(!DM)return toast('Apenas o mestre pode editar personagens.');closeProfile();editChar(v)},
+ newch:()=>{editChar()},
+ edch:v=>{if(!DM&&!P.chars.some(c=>c.id==v))return toast('Você só pode editar os personagens que criou neste navegador.');closeProfile();editChar(v)},
  opendeck:v=>{const c=S.chars.find(x=>x.id==v);if(!c)return;closeProfile();ACT.close();if(!isUnlocked(c))return unlockModal(v,'deck');S.sel=v;save();view='decks';deckMode='edit';dr=false;render()},
  rmimg:v=>{ed.imgs.splice(+v,1);thumbs()},
  favpick:v=>{const c=SUG[+v];if(!c)return;ed.fav=c.name;ed.favId=c.id;if(!c.custom)S.cache[c.id]=c;$('#cfav').value=c.name;$('#favs').innerHTML='';favPrev()},
  favclr:()=>{ed.fav='';ed.favId='';$('#cfav').value='';favPrev()},
- savech:async()=>{if(!DM)return toast('Apenas o mestre pode salvar personagens.');const v=i=>$('#'+i).value.trim();Object.assign(ed,{name:v('cn'),age:v('cg'),nick:v('ct'),arch:v('ca'),phrase:v('cp'),lore:$('#cl').value});delete ed.title;delete ed.favImg;
-  const fav=v('cfav');if(fav!==ed.fav){ed.fav=fav;ed.favId=''}
-  if(!ed.name)return toast('Dê um nome ao personagem.');
-  const isNew=!ed.id;if(isNew)ed.id=uid('p');
-  const npw=($('#cpw')?.value||'').trim();
-  if(npw)ed.pwHash=await hashPw(ed.id,npw);if(!ed.pwHash)return toast('Defina uma senha para este personagem antes de salvar.');
-  if(isNew)S.chars.push(ed);else S.chars[S.chars.findIndex(c=>c.id==ed.id)]=ed;
-  S.sel=S.sel||ed.id;save();ACT.close();render();lookupFav(ed.id)},
- delch:v=>{if(!DM)return toast('Apenas o mestre pode excluir personagens.');if(confirm('Excluir personagem e deck?')){S.chars=S.chars.filter(c=>c.id!=v);delete S.decks[v];if(S.sel==v)S.sel=null;save();ACT.close();render()}},
+ savech:async()=>{const v=i=>$('#'+i).value.trim();Object.assign(ed,{name:v('cn'),age:v('cg'),nick:v('ct'),arch:v('ca'),phrase:v('cp'),lore:$('#cl').value});delete ed.title;delete ed.favImg;
+  const fav=v('cfav');if(fav!==ed.fav){ed.fav=fav;ed.favId=''}if(!ed.name)return toast('Dê um nome ao personagem.');
+  const isNew=!ed.id||!S.chars.some(c=>c.id==ed.id),npw=($('#cpw')?.value||'').trim();if(DM&&!ed.pwHash&&!npw)return toast('Defina uma senha para este personagem fixo.');
+  if(isNew&&!ed.id)ed.id=DM?uid('p'):uid('player');if(DM){try{if(npw)ed.pwHash=await hashPw(ed.id,npw)}catch(e){return toast('Não foi possível validar a senha. Tente novamente.')}if(!ed.pwHash)return toast('Defina uma senha para este personagem fixo.');delete ed.local}else{ed.local=true;delete ed.pwHash}
+  if(DM){if(isNew)S.chars.push(ed);else S.chars[S.chars.findIndex(c=>c.id==ed.id)]=ed}else{const i=P.chars.findIndex(c=>c.id==ed.id);if(isNew){P.chars.push(ed);S.chars.push(ed);S.decks[ed.id]={main:[],extra:[]};S.sel=ed.id}else if(i>=0){P.chars[i]=ed;const j=S.chars.findIndex(c=>c.id==ed.id);if(j>=0)S.chars[j]=ed}}
+  if(DM)S.sel=S.sel||ed.id;try{await doSave()}catch(e){return toast('Não foi possível salvar neste navegador. A ficha continua aberta; tente novamente.')}ACT.close();render();lookupFav(ed.id)},
+ delch:v=>{const c=S.chars.find(x=>x.id==v);if(!c||(!DM&&!c.local))return toast('Você só pode excluir os personagens que criou neste navegador.');if(confirm('Excluir personagem e deck?')){if(DM)S.chars=S.chars.filter(x=>x.id!=v);else{P.chars=P.chars.filter(x=>x.id!=v);S.chars=S.chars.filter(x=>x.id!=v);delete P.decks[v]}delete S.decks[v];delete S.mod?.[v];if(S.sel==v)S.sel=null;save();ACT.close();render()}},
  savecard:async()=>{if(!DM)return toast('Apenas o mestre pode criar ou editar cartas.');const d=draft;if(!d.name.trim())return toast('Name is required.');if(!d.frame)return toast('Choose a Card Type and a Category.');
   const copy={...d,arrows:[...(d.arrows||[])]};
   if(!d.id){d.id=uid('c');copy.id=d.id;S.cards.push(copy)}else{const i=S.cards.findIndex(c=>c.id==d.id);i<0?S.cards.push(copy):S.cards[i]=copy}
@@ -1098,11 +1099,12 @@ const ACT={
   if(ok){ACT.close();toast(l.length+' card(s) downloaded.')}},
  idir:async()=>{if(!DM)return;try{await importTexts(await readDir(await pickDir()))}catch(e){if(e.name!='AbortError')toast('Import failed: '+e.message)}},
  isame:async()=>{if(!DM)return;const h=await getDir(true);if(!h)return toast('No saved folder yet.');try{await importTexts(await readDir(h))}catch(e){toast('Import failed: '+e.message)}},
- exp:async()=>{toast('Gerando miniaturas e imagens…');const chars=[];for(const c of S.chars){const{pub,...x}=c;x.imgs=await Promise.all((c.imgs||[]).map(inl));chars.push(x)}
-  const cards=[];for(const c of S.cards){const{pub,thumb,...x}=c;x.art=await inl(c.art);x.thumb=await renderCard(c,TS).catch(()=>'');cards.push(x)}
-  const payload={ver:Date.now(),chars,cards,decks:S.decks,cache:S.cache,rev:S.rev,patches:S.patches,base:DM?S.base:undefined,blSnap:DM?S.blSnap:undefined,pendBL:DM?S.pendBL:undefined,revInit:DM?S.revInit:undefined,mod:{}};
+ exp:async()=>{toast('Gerando miniaturas e imagens…');const chars=[];for(const c of(DM?S.chars:P.chars)){const{pub,...x}=c;x.imgs=await Promise.all((c.imgs||[]).map(inl));chars.push(x)}
+  const cards=[];for(const c of(DM?S.cards:[])){const{pub,thumb,...x}=c;x.art=await inl(c.art);x.thumb=await renderCard(c,TS).catch(()=>'');cards.push(x)}
+  const decks=DM?S.decks:persistPlayer().decks;const payload={app:'yugioh-revenant',scope:DM?'master':'player',ver:Date.now(),chars,cards,decks,cache:DM?S.cache:{},rev:DM?S.rev:{items:{}},patches:DM?S.patches:[],base:DM?S.base:undefined,blSnap:DM?S.blSnap:undefined,pendBL:DM?S.pendBL:undefined,revInit:DM?S.revInit:undefined,mod:{}};
   const ok=await saveFile(new Blob([JSON.stringify(payload)],{type:'application/json'}),'dados.json','Dados JSON','.json','application/json');
   if(ok){const pn=pendN();toast(pn?'dados.json salvo. Atenção: '+pl(pn,'mudança','mudanças')+' ainda sem patch (aba Patch Notes).':'dados.json salvo.')}},
+ resetLocal:async()=>{if(DM)return;if(!confirm('Apagar os personagens e decks criados neste navegador e esquecer os acessos liberados?'))return;for(const c of P.chars)for(const ref of [...(c.imgs||[]),c.favImg].filter(r=>r&&!isUrl(r))){const u=IM.get(ref);if(u)URL.revokeObjectURL(u);IM.delete(ref);await kv.del('img:'+ref).catch(()=>{})}P={chars:[],decks:{},sel:null};UNL.clear();sessionStorage.removeItem('ygo-unl');localStorage.removeItem('ygo-mychar');await kv.del('P').catch(()=>{});location.reload()},
  imp:()=>$('#impf').click()
 };
 document.addEventListener('click',e=>{const mm=$('.more');if(mm&&mm.open&&!e.target.closest('.more'))mm.open=false;
@@ -1153,7 +1155,7 @@ document.addEventListener('change',async e=>{const t=e.target;
  else if(t.id=='impdeckf'&&t.files[0]){await importDeckText(impDeckTarget,await t.files[0].text());impDeckTarget=null;t.value=''}
  else if(t.id=='impf'&&t.files[0]){try{const j=JSON.parse(await t.files[0].text());
   if(DM){await adopt(j,true);S={chars:[],cards:[],decks:{},cache:{},sel:null,rev:{items:{}},patches:[],...j};S.cards.forEach(migCard);await loadRefs();save();render();toast('Dados do mestre importados.')}
-  else{S.decks=j.decks||S.decks;S.mod=S.mod||{};for(const id in(j.decks||{}))S.mod[id]=1;if(j.cache)Object.assign(S.cache,j.cache);save();render();toast('Decks importados (dados publicados vêm sempre da versão mais recente do site).')}}catch(x){toast('Arquivo inválido.')}t.value=''}});
+  else{if(j.scope!='player')return toast('Esse arquivo não contém os seus dados pessoais.');await adopt(j,true);const remote=S.chars.filter(c=>c.pub),oldPids=new Set(Object.keys(P.decks||{})),baseDecks={...S.decks};for(const id of oldPids)delete baseDecks[id];P={chars:(Array.isArray(j.chars)?j.chars:[]).map(c=>({...c,local:true,pub:undefined})),decks:j.decks||{},sel:P.sel};const unique=new Map(remote.map(c=>[c.id,c]));for(const c of P.chars)if(!unique.has(c.id))unique.set(c.id,c);S.chars=[...unique.values()];S.decks={...baseDecks,...P.decks};S.mod=Object.fromEntries(Object.keys(P.decks).map(id=>[id,1]));if(j.cache)Object.assign(S.cache,j.cache);save();render();toast('Seus personagens e decks locais foram importados.')}}catch(x){toast('Arquivo inválido.')}t.value=''}});
 
 addEventListener('hashchange',()=>{SHOWDM=DM||location.hash=='#mestre';render()});
 function render(){
@@ -1164,7 +1166,7 @@ function render(){
  $('#app').classList.toggle('wide',view=='make');
  $('#app').innerHTML=({decks:vDecks,lib:vLib,ban:vBan,patch:vPatch,sheet:vSheet,make:vMake})[view]();
  $('#archl').innerHTML=archs().map(a=>`<option value="${esc(a)}">`).join('');
- $$('.dmo').forEach(b=>b.style.display=((b.id=='dmb'||b.dataset.a=='expdb')?SHOWDM:DM)?'':'none');
+ $('.dmo').forEach(b=>b.style.display=((b.id=='dmb'||b.dataset.a=='expdb')?SHOWDM:DM)?'':'none');$('.pvo').forEach(b=>b.style.display=DM?'none':'');
  hov=null;const hp=$('#hp');if(hp)hp.innerHTML='';
  if(view=='patch'&&latestP())localStorage.setItem('ygo-seen',latestP());
  $('nav [data-v=patch]').classList.toggle('nw',(DM?pendN()>0:!!hasNewP())&&view!='patch');
@@ -1184,10 +1186,10 @@ async function applyRemoteData(j,rawLen){
   localStorage.setItem('ygo-dver',ver)}
  await adopt(j,false);(j.cards||[]).forEach(migCard);
  const mk=a=>(a||[]).map(x=>({...x,pub:1}));
- S.chars=mk(j.chars);
+ const unique=new Map();for(const c of mk(j.chars)){delete c.local;if(!unique.has(c.id))unique.set(c.id,c)}for(const c of P.chars)if(!unique.has(c.id))unique.set(c.id,c);
+ S.chars=[...unique.values()];
  S.cards=mk(j.cards);
- S.mod=S.mod||{};
- const nextDecks={...(j.decks||{})};
+ const nextDecks={...(j.decks||{}),...P.decks};
  for(const id in S.mod)if(S.decks[id])nextDecks[id]=S.decks[id];
  S.decks=nextDecks;
  /* preserva apenas cache oficial usado em decks modificados localmente pelo usuário */
@@ -1199,12 +1201,10 @@ async function applyRemoteData(j,rawLen){
  if(!cur()&&S.chars[0])S.sel=S.chars[0].id;
  await doSave().catch(()=>{});render();if(hasNewP())toast('Novo patch: '+S.patches[0].v)}
 (async()=>{
- try{const v=await kv.get('S');if(v)Object.assign(S,v)}catch(e){}
+ if(DM){try{const v=await kv.get('S');if(v)Object.assign(S,v)}catch(e){}}else{try{const v=await kv.get('P');if(v)P={chars:[],decks:{},sel:null,...v}}catch(e){};S.chars=[...P.chars];S.decks={...P.decks};S.cards=[];S.rev={items:{}};S.patches=[];S.mod={}}
  S.rev=S.rev||{items:{}};S.patches=S.patches||[];S.cards.forEach(migCard);
- /* se não for mestre, nunca manter versões antigas de cartas/personagens publicados salvos localmente */
- if(!DM){S.chars=[];S.cards=[];S.rev={items:{}};S.patches=[]}
  try{if(DM)await internLocal();await loadRefs()}catch(e){}
- if(!S.sel&&S.chars[0])S.sel=S.chars[0].id;
+ if(!DM&&P.sel&&S.chars.some(c=>c.id==P.sel))S.sel=P.sel;if(!S.sel&&S.chars[0])S.sel=S.chars[0].id;
  render();hh();
  if(DM)setTimeout(()=>['TCG','OCG'].forEach(f=>fetchBL(f).catch(()=>{})),1500);
  /* Conteúdo do mestre: sempre busca a versão mais recente (sem cache) e limpa dados antigos quando a versão muda. */
