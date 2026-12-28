@@ -1,0 +1,817 @@
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const MODE_RETURN_VIEW=(()=>{try{const v=sessionStorage.getItem('ygo-mode-return');sessionStorage.removeItem('ygo-mode-return');return v}catch{return''}})();
+let P={chars:[],decks:{},sel:null};
+let S={chars:[],cards:[],decks:{},cache:{},sel:null,rev:{items:{}},patches:[]},view='decks',deckMode='list',ed=null,dr=false,hov=null,blf=null,blq='',blv='list',pendAct=null,impDeckTarget=null;
+if(['decks','lib','ban','patch','sheet','make'].includes(MODE_RETURN_VIEW))view=MODE_RETURN_VIEW;
+const HOVER=matchMedia('(hover:hover)').matches,DM=localStorage.getItem('ygo-dm')=='1';
+let SHOWDM=DM||location.hash=='#mestre';
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2800)}
+const uid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+
+/* ---------- armazenamento (IndexedDB) ---------- */
+const kvdb=()=>kvdb.p||(kvdb.p=new Promise((ok,no)=>{const r=indexedDB.open('yugioh-revenant',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)}));
+const kv={async get(k){const d=await kvdb();return new Promise(ok=>{const q=d.transaction('kv').objectStore('kv').get(k);q.onsuccess=()=>ok(q.result);q.onerror=()=>ok(undefined)})},
+ async set(k,v){const d=await kvdb();return new Promise((ok,no)=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').put(v,k);t.oncomplete=ok;t.onerror=()=>no(t.error)})},
+ async del(k){const d=await kvdb();return new Promise(ok=>{const t=d.transaction('kv','readwrite');t.objectStore('kv').delete(k);t.oncomplete=ok;t.onerror=ok})}};
+const persist=()=>({...S});
+const persistPlayer=()=>{const decks={...P.decks};for(const id of Object.keys(S.mod||{}))if(S.decks[id])decks[id]=JSON.parse(JSON.stringify(S.decks[id]));P={chars:P.chars,decks,sel:S.sel};return P};
+let svT;const doSave=()=>{clearTimeout(svT);return kv.set(DM?'S':'P',DM?persist():persistPlayer())};
+const save=()=>{clearTimeout(svT);svT=setTimeout(()=>doSave().catch(()=>toast('Não foi possível salvar neste navegador.')),300)};
+addEventListener('pagehide',()=>{doSave().catch(()=>{})});document.addEventListener('visibilitychange',()=>{if(document.hidden)doSave().catch(()=>{})});
+
+/* ---------- senhas por personagem e "Meu personagem" ---------- */
+const UNL=new Set(JSON.parse(sessionStorage.getItem('ygo-unl')||'[]'));
+const saveUnl=()=>{try{sessionStorage.setItem('ygo-unl',JSON.stringify([...UNL]))}catch(e){}};
+const getMyChar=()=>{try{return JSON.parse(localStorage.getItem('ygo-mychar')||'null')}catch(e){return null}};
+const setMyChar=(c,on)=>{if(!on){localStorage.removeItem('ygo-mychar');return}if(!c)return;try{localStorage.setItem('ygo-mychar',JSON.stringify({id:c.id,h:c.pwHash||''}))}catch(e){}};
+const isMyChar=c=>{if(c&&c.local)return true;const m=getMyChar();return!!(c&&c.pwHash&&m&&m.id===c.id&&m.h===c.pwHash)};
+const hasPw=c=>!!(c&&c.pwHash);
+const accessKey=c=>c&&c.id+'|'+c.pwHash;
+const isUnlocked=c=>!!c&&(DM||c.local||(hasPw(c)&&(UNL.has(accessKey(c))||isMyChar(c))));
+async function hashPw(id,pw){const txt=`revenant:${id}:${pw}`;
+ if(globalThis.crypto&&crypto.subtle){const buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(txt));return[...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('')}
+ /* fallback simples para contextos HTTP sem crypto.subtle */
+ let h1=0xdeadbeef,h2=0x41c6ce57;for(let i=0;i<txt.length;i++){const ch=txt.charCodeAt(i);h1=Math.imul(h1^ch,2654435761);h2=Math.imul(h2^ch,1597334677)}
+ h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
+ return'f:'+((h2>>>0).toString(16).padStart(8,'0'))+((h1>>>0).toString(16).padStart(8,'0'))}
+const checkPw=async(c,pw)=>!!(c&&c.pwHash&&String(pw||'').length&&((await hashPw(c.id,String(pw)))===c.pwHash));
+
+/* ---------- histórico das últimas 15 cartas pesquisadas ---------- */
+let HIST=(()=>{try{const a=JSON.parse(localStorage.getItem('ygo-hist')||'[]');return Array.isArray(a)?a.slice(0,15):[]}catch(e){return[]}})();
+const saveHist=()=>{try{localStorage.setItem('ygo-hist',JSON.stringify(HIST.slice(0,15)))}catch(e){}};
+const histCard=h=>h.custom?getCard(h.id):(getCard(h.id)||h);
+function pushHist(c){if(!c||!c.id)return;
+ const entry=c.custom?{id:String(c.id),custom:true,name:c.name}:{id:String(c.id),name:c.name,type:c.type,frame:c.frame,desc:c.desc,atk:c.atk,def:c.def,level:c.level,attr:c.attr,race:c.race,tline:c.tline,arch:c.arch,ban:c.ban,img:c.img||'https://images.ygoprodeck.com/images/cards_small/'+c.id+'.jpg',big:c.big||'https://images.ygoprodeck.com/images/cards/'+c.id+'.jpg'};
+ HIST=[entry,...HIST.filter(x=>String(x.id)!==String(entry.id))].slice(0,15);saveHist()}
+const getHistCards=()=>HIST.map(histCard).filter(Boolean).slice(0,15);
+
+/* ---------- imagens: guardadas como blobs (referências curtas) ---------- */
+const IM=new Map(),PUB_IM=new Set(),isUrl=r=>/^(data:|blob:|https?:|assets\/)/.test(r),imgUrl=r=>!r?'':isUrl(r)?r:(IM.get(r)||'');
+const revokePubImgs=()=>{for(const ref of PUB_IM){const u=IM.get(ref);if(u&&u.startsWith('blob:'))URL.revokeObjectURL(u);IM.delete(ref)}PUB_IM.clear()};
+const dataBlob=du=>{const[h,b]=du.split(','),m=(h.match(/:(.*?)[;,]/)||[])[1]||'image/jpeg',bin=atob(b),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return new Blob([u],{type:m})};
+const blobData=b=>new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f.readAsDataURL(b)});
+const shrink=(f,m,q)=>new Promise(r=>{const fr=new FileReader();fr.onload=()=>{const i=new Image();i.onload=()=>{const s=Math.min(1,m/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=i.width*s;c.height=i.height*s;c.getContext('2d').drawImage(i,0,0,c.width,c.height);r(c.toDataURL('image/jpeg',q))};i.src=fr.result};fr.readAsDataURL(f)});
+async function intern(v,store){if(!v||typeof v!='string'||!v.startsWith('data:'))return v;const b=dataBlob(v),ref=uid('i');IM.set(ref,URL.createObjectURL(b));if(store)await kv.set('img:'+ref,b);else PUB_IM.add(ref);return ref}
+const putImg=async(file,max,q)=>intern(await shrink(file,max,q),true);
+async function loadRefs(){const refs=new Set();S.chars.forEach(c=>{(c.imgs||[]).forEach(r=>refs.add(r));refs.add(c.favImg)});S.cards.forEach(c=>refs.add(c.art));
+ await Promise.all([...refs].filter(r=>r&&!isUrl(r)&&!IM.has(r)).map(async r=>{try{const b=await kv.get('img:'+r);if(b)IM.set(r,URL.createObjectURL(b))}catch(e){}}))}
+async function internLocal(){let ch=false;
+ for(const c of S.chars){if(c.pub)continue;c.imgs=c.imgs||[];for(let i=0;i<c.imgs.length;i++)if(c.imgs[i].startsWith('data:')){c.imgs[i]=await intern(c.imgs[i],true);ch=true}if((c.favImg||'').startsWith('data:')){c.favImg=await intern(c.favImg,true);ch=true}}
+ for(const c of S.cards)if(!c.pub&&(c.art||'').startsWith('data:')){c.art=await intern(c.art,true);ch=true}
+ if(ch)save()}
+async function adopt(j,store){if(!store)revokePubImgs();for(const c of j.chars||[]){c.imgs=await Promise.all((c.imgs||[]).map(x=>intern(x,store)));c.favImg=await intern(c.favImg,store)}
+ for(const c of j.cards||[]){if(c.thumb){THUMBS[c.id]=c.thumb;delete c.thumb}c.art=await intern(c.art,store)}}
+const inl=async r=>{if(!r)return r;const u=imgUrl(r);if(!u)return'';if(u.startsWith('data:')||/^https?:/.test(u))return u;return blobData(await(await fetch(u)).blob())};
+
+/* ---------- constantes (cartas custom em inglês) ---------- */
+const FL={normal:'Normal',efeito:'Effect',ritual:'Ritual',fusao:'Fusion',sincro:'Synchro',xyz:'Xyz',link:'Link',magia:'Spell',armadilha:'Trap'},FR=Object.keys(FL);
+const EXTRA=['fusao','sincro','xyz','link'],ST=['magia','armadilha'];
+const RACES=['Aqua','Beast','Beast-Warrior','Creator-God','Cyberse','Dinosaur','Divine-Beast','Dragon','Fairy','Fiend','Fish','Illusion','Insect','Machine','Plant','Psychic','Pyro','Reptile','Rock','Sea Serpent','Spellcaster','Thunder','Warrior','Winged Beast','Wyrm','Zombie'];
+const SPRACE=['Continuous','Counter','Equip','Field','Normal','Quick-Play','Ritual'];
+const ARCH0=['Luarde','Verdadeira Ordem','G-Bermuda','Dracronos'];
+const archs=()=>[...new Set([...ARCH0,...S.cards.map(c=>c.arch).filter(Boolean)])].sort((a,b)=>a.localeCompare(b));
+const ATTRS=['DARK','LIGHT','EARTH','WATER','FIRE','WIND','DIVINE'];
+const ABILS=['Flip','Spirit','Toon','Union','Gemini','Tuner'];
+const CATM=[['normal','Normal'],['efeito','Effect'],['ritual','Ritual'],['fusao','Fusion'],['sincro','Synchro'],['xyz','Xyz'],['link','Link']];
+const CATS={Monster:CATM,Spell:['Normal','Continuous','Equip','Quick-Play','Field','Ritual'],Trap:['Normal','Continuous','Counter']};
+const LFR={normal:'normal',efeito:'effect',ritual:'ritual',fusao:'fusion',sincro:'synchro',xyz:'xyz',link:'link'};
+const LICON={Normal:'',Continuous:'continuous',Equip:'equip','Quick-Play':'quick-play',Field:'field',Ritual:'ritual',Counter:'counter'};
+const LM=[8,1,2,7,3,6,5,4]; /* setas: 0 sup-esq,1 sup,2 sup-dir,3 esq,4 dir,5 inf-esq,6 inf,7 inf-dir -> ordem da biblioteca */
+const num=v=>v===''||v==null?-3:v=='?'?-1:v=='∞'?-2:(isNaN(+v)?-3:+v);
+const OLDATTR={Trevas:'DARK',Luz:'LIGHT',Terra:'EARTH','Água':'WATER',Fogo:'FIRE',Vento:'WIND',Divino:'DIVINE'};
+const OLDRACE={Guerreiro:'Warrior',Mago:'Spellcaster','Dragão':'Dragon',Zumbi:'Zombie','Demônio':'Fiend',Fada:'Fairy',Besta:'Beast','Besta-Guerreira':'Beast-Warrior','Máquina':'Machine',Piro:'Pyro',Rocha:'Rock','Besta Alada':'Winged Beast',Planta:'Plant',Inseto:'Insect','Trovão':'Thunder',Peixe:'Fish','Serpente Marinha':'Sea Serpent','Réptil':'Reptile',Dinossauro:'Dinosaur','Psíquico':'Psychic','Besta Divina':'Divine-Beast',Ciberso:'Cyberse','Deus Criador':'Creator-God'};
+const OLDSUB={'Contínua':'Continuous',Equipamento:'Equip','Rápida':'Quick-Play',Campo:'Field',Contra:'Counter'},OLDAB={'Espírito':'Spirit','União':'Union','Gêmeo':'Gemini'};
+function migCard(c){if(OLDATTR[c.attr])c.attr=OLDATTR[c.attr];
+ if(ST.includes(c.frame)){if(OLDSUB[c.race])c.race=OLDSUB[c.race]}else if(OLDRACE[c.race])c.race=OLDRACE[c.race];
+ if(c.ext!==undefined){const x=String(c.ext).split(',').map(s=>s.trim()).filter(Boolean);c.fx=!!c.fx||x.some(s=>/^(Efeito|Effect)$/.test(s));c.abil=x.filter(s=>!/^(Efeito|Effect)$/.test(s)).map(s=>OLDAB[s]||s).join(' / ');delete c.ext}
+ return c}
+const getCard=id=>S.cards.find(c=>c.id==id)||S.cache[id]||lib.list.find(c=>c.id==id)||Object.values(BL).flat().find(c=>c.id==id)||(S.rev&&S.rev.items&&S.rev.items[id]&&S.rev.items[id].c)||HIST.find(c=>!c.custom&&c.id==id);
+const cur=()=>S.chars.find(c=>c.id==S.sel)||S.chars[0];
+const deckOf=id=>S.decks[id]||(S.decks[id]={main:[],extra:[]});
+const v_=x=>x===''||x==null?'?':x;
+const tl=c=>{if(c.tline)return c.tline;const f=c.frame;
+ if(ST.includes(f))return FL[f]+' Card'+(c.race&&c.race!='Normal'?' / '+c.race:'');
+ const p=[c.race||''];if(f&&f!='efeito'&&f!='normal')p.push(FL[f]);if(c.pend&&f!='link')p.push('Pendulum');if(f=='normal')p.push('Normal');if(c.abil)p.push(...c.abil.split(' / '));if(f=='efeito'||f=='ritual'||c.fx)p.push('Effect');
+ return p.filter(Boolean).join(' / ')};
+const bst=s=>{s=String(s||'').toLowerCase();return/^(forbidden|banned)/.test(s)?'Banned':/^limited/.test(s)?'Limited':/^semi/.test(s)?'Semi-Limited':''};
+function norm(o){const t=o.type||'';
+ const fr=/Fusion/.test(t)?'fusao':/Synchro/.test(t)?'sincro':/XYZ/i.test(t)?'xyz':/Link/.test(t)?'link':/Ritual/.test(t)?'ritual':/Spell/.test(t)?'magia':/Trap/.test(t)?'armadilha':/Normal/.test(t)?'normal':'efeito';
+ const mon=!/Spell|Trap/.test(t);
+ return{id:String(o.id),name:o.name,type:t,frame:fr,desc:o.desc,atk:o.atk,def:o.def,level:o.level??o.linkval,attr:o.attribute||'',race:o.race||'',
+  tline:mon?(o.typeline||[o.race]).join(' / '):t+(o.race&&o.race!='Normal'?' / '+o.race:''),arch:o.archetype||'',
+  ban:{TCG:bst(o.banlist_info?.ban_tcg),OCG:bst(o.banlist_info?.ban_ocg)},img:o.card_images?.[0]?.image_url_small,big:o.card_images?.[0]?.image_url}}
+
+/* ---------- renderizador: biblioteca yugioh-card (molduras oficiais) ---------- */
+const RES='assets/yugioh-card',TS=.22,BS=.5;let rq=Promise.resolve();
+function toLib(c,sc,art){
+ const f=c.frame||'efeito',st=ST.includes(f),pe=!st&&!!c.pend&&f!='link',lk=f=='link';
+ const d={language:'en',name:c.name||'',artwork:art||'',cardText:c.desc||'',renderScale:sc,roundCorners:false,password:c.num||'',cardNumber:c.code||'',
+  cardLayout:st?(f=='magia'?'spell':'trap'):pe?'pendulum':'monster',attribute:st?'':(c.attr||'').toLowerCase(),spellTrapIcon:st?(LICON[c.race]||''):'',
+  monsterFrame:'normal',pendulumFrame:'normal-pendulum',level:0,rank:0,atk:-3,def:-3,monsterTypeLine:'',linkArrows:[],pendulumScale:0,pendulumEffect:''};
+ if(!st){d[pe?'pendulumFrame':'monsterFrame']=pe?LFR[f]+'-pendulum':LFR[f];
+  if(f=='xyz')d.rank=+c.level||0;else d.level=+c.level||0;
+  d.atk=num(c.atk);d.def=lk?-3:num(c.def);d.monsterTypeLine=tl({...c,frame:c.frame});
+  if(lk)d.linkArrows=(c.arrows||[]).map(i=>LM[i]);
+  if(pe){d.pendulumScale=+c.scale||0;d.pendulumEffect=c.ptext||''}}
+ return d}
+const done=new Map(),pend=new Map(),THUMBS={},ADU=new Map();let rc=null;
+const tkey=(c,sc,fmt='jpg')=>fmt+sc+JSON.stringify(c);
+const csrc=(c,sc)=>done.get(tkey(c,sc))||THUMBS[c.id]||'';
+const mkBox=()=>{const b=document.createElement('div');b.style.cssText='position:fixed;left:-99999px;top:0';document.body.appendChild(b);return b};
+const IMGC=new Map(),ARTD={};
+const loadImg=u=>{if(!IMGC.has(u)){IMGC.set(u,new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=u}));if(IMGC.size>6)IMGC.delete(IMGC.keys().next().value)}return IMGC.get(u)};
+async function artDims(r){if(!ARTD[r]){const im=await loadImg(imgUrl(r));ARTD[r]=[im.width,im.height]}return ARTD[r]}
+async function artSrc(c){const r=c.art;if(!r)return'';const u=imgUrl(r);if(!u)return'';const ax=c.ax||0,ay=c.ay||0,az=c.az||1,k=r+'|'+ax+'|'+ay+'|'+az;if(ADU.has(k))return ADU.get(k);
+ const im=await loadImg(u),W=1000,sc=Math.max(W/im.width,W/im.height)*az,dw=im.width*sc,dh=im.height*sc,cv=document.createElement('canvas');cv.width=cv.height=W;const g=cv.getContext('2d');g.fillStyle='#000';g.fillRect(0,0,W,W);
+ g.drawImage(im,(W-dw)/2-ax*(dw-W)/2,(W-dh)/2-ay*(dh-W)/2,dw,dh);const d=cv.toDataURL('image/jpeg',.9);ADU.set(k,d);if(ADU.size>40)ADU.delete(ADU.keys().next().value);return d}
+function renderCard(c,sc=TS,fmt='jpg',keep=true){
+ const k=tkey(c,sc,fmt);if(keep){if(done.has(k))return Promise.resolve(done.get(k));if(pend.has(k))return pend.get(k)}
+ const run=async()=>{if(!window.YGO)throw Error('ygo-card.js não carregou');const d=toLib(c,sc,await artSrc(c));
+  if(!rc)rc=new YGO.YugiohCard({view:mkBox(),resourcePath:RES,data:d});else rc.setData(d);
+  await rc.ready;return(await rc.leafer.export(fmt,{screenshot:true,quality:sc<=TS?.8:.92,pixelRatio:sc<=TS?1:devicePixelRatio})).data};
+ const p=rq.then(run);rq=p.catch(()=>{});
+ if(keep){pend.set(k,p);p.then(u=>{done.set(k,u);if(done.size>300)done.delete(done.keys().next().value)},()=>{}).then(()=>pend.delete(k))}
+ return p}
+const cimg=(c,big,eager)=>{if(!c.custom)return`<img src="${big?c.big||c.img:c.img}" ${eager?'':'loading="lazy" '}decoding="async" alt="${esc(c.name)}" data-a="card" data-v="${c.id}">`;const sc=big?BS:TS,u=csrc(c,sc);return`<img ${u?`src="${u}" `:''}data-cc="${c.id}" data-sc="${sc}" decoding="async" alt="${esc(c.name)}" data-a="card" data-v="${c.id}">`};
+const hydrate=()=>$$('img[data-cc]').forEach(i=>{if(i.dataset.done)return;i.dataset.done=1;const c=getCard(i.dataset.cc),sc=+i.dataset.sc||TS;if(!c)return;
+ const u=done.get(tkey(c,sc));if(u){i.src=u;return}
+ if(sc<=TS&&THUMBS[c.id]){i.src=THUMBS[c.id];return}
+ renderCard(c,sc).then(x=>{i.src=x},()=>{i.alt='Não foi possível desenhar a carta'})});
+
+/* ---------- banlist: regras por formato ---------- */
+const FMTS={TCG:'TCG',VIN:'Vintage',REV:'Revenant',OCG:'OCG'};
+const LIMST=['Banned','Limited','Semi-Limited'],BANPT={Banned:'Proibida',Limited:'Limitada','Semi-Limited':'Semi-Limitada'};
+let BL={};
+const DF=()=>{const c=cur();return(c&&S.decks[c.id]&&S.decks[c.id].fmt)||''};
+const FMT=()=>DF()||'TCG';
+const bltab=()=>blf||(DF()&&DF()!='VIN'?DF():'TCG');
+const VF=()=>view=='ban'?bltab():view=='decks'?FMT():'TCG';
+const revEdit=()=>DM&&view=='ban'&&bltab()=='REV'&&blv=='list';
+const SELC=new Set();let PE=null;
+const REVI=id=>S.rev&&S.rev.items&&S.rev.items[id];
+const cusLim=c=>c.limit===''||c.limit==null?3:+c.limit;
+const banLimF=(c,f)=>{if(f==='REV'){const r=REVI(c.id);return r?r.lim:(c.custom?cusLim(c):3)}if(c.custom)return cusLim(c);const x=(c.ban&&c.ban[f])||'';return x=='Banned'?0:x=='Limited'?1:x=='Semi-Limited'?2:3};
+const banStF=(c,f)=>{if(f==='REV'){const r=REVI(c.id);if(r)return r.lim<3?LIMST[r.lim]:'';if(c.custom){const cl=cusLim(c);return cl<3?LIMST[cl]:''}return''}if(c.custom){const cl=cusLim(c);return cl<3?LIMST[cl]:''}if(f==='VIN')return'';return(c.ban&&c.ban[f])||''};
+const banLim=c=>banLimF(c,FMT());
+const banNote=c=>{const f=VF(),x=banStF(c,f);return x?`<p class="ban">${c.custom?'Limite da carta custom':'Banlist '+FMTS[f]}: ${BANPT[x]}</p>`:''};
+
+/* ---------- decks ---------- */
+const nickOf=c=>c.nick||c.title||'';
+const galHTML=(c,flip)=>{const n=(c.imgs||[]).length,i=Math.min(c.i||0,Math.max(n-1,0)),u=imgUrl((c.imgs||[])[i]),fa=flip?` data-a="${flip}" data-v="${c.id}"`:'';
+ return`<div class="gal" data-c="${c.id}">${u?`<img class="port" src="${u}" alt="${esc(c.name)}" decoding="async"${fa}>`:`<div class="port"${fa}>${esc((c.name||'?')[0])}</div>`}${n>1?`<button class="gp" data-a="gal" data-v="${c.id}|-1" aria-label="Imagem anterior">‹</button><button class="gn" data-a="gal" data-v="${c.id}|1" aria-label="Próxima imagem">›</button><div class="dots">${c.imgs.map((_,j)=>`<i class="${j==i?'on':''}"></i>`).join('')}</div>`:''}</div>`};
+/* alertas do deck: banlist mudou, carta ficou ilegal ou teve o texto alterado (errata/patch) */
+function deckIssues(c,mut=true){const d=deckOf(c.id),r={ill:[],chg:[],n:0};if(!d.fmt)return r;
+ d.snap=d.snap||{};
+ if(mut&&d.snapFmt!==d.fmt){d.snapFmt=d.fmt;for(const id in d.snap){const k=getCard(id);if(k)d.snap[id].lim=banLimF(k,d.fmt)}}
+ const all=[...d.main,...d.extra];let touched=false;
+ for(const id of new Set(all)){const k=getCard(id);if(!k)continue;const n=all.filter(x=>x==id).length,lim=banLimF(k,d.fmt),sn=d.snap[id];
+  if(n>lim)r.ill.push({k,n,lim,st:banStF(k,d.fmt)});
+  if(!sn){if(mut){d.snap[id]={lim,desc:k.desc||''};touched=true}continue}
+  if(sn.lim!=lim)r.chg.push({k,type:'lim',from:sn.lim,to:lim});
+  if((sn.desc||'')!==(k.desc||''))r.chg.push({k,type:'text',old:sn.desc||'',now:k.desc||''})}
+ if(touched)save();r.n=r.ill.length+r.chg.length;return r}
+function alertHTML(c){const{ill,chg,n}=deckIssues(c);if(!n)return'';const d=deckOf(c.id),f=FMTS[d.fmt],cp=x=>x==1?'cópia':'cópias';
+ return`<div class="alert" role="alert"><h4>Atenção: este deck precisa de revisão (formato ${f})</h4><ul>
+ ${ill.map(({k,n,lim,st})=>`<li><span class="tg ${lim?'lim':'ban'}">${lim?'Limite':'Proibida'}</span><span><b>${esc(k.name)}</b> — ${lim?`no formato ${f} só ${lim==1?'é permitida':'são permitidas'} ${lim} ${cp(lim)}${st?` (${BANPT[st]})`:''}, mas o deck tem ${n}.`:`carta proibida no formato ${f}; o deck tem ${n} ${cp(n)}.`}</span></li>`).join('')}
+ ${chg.map(x=>x.type=='lim'?`<li><span class="tg chg">Banlist</span><span><b>${esc(x.k.name)}</b> — a banlist mudou: o limite passou de ${x.from} para ${x.to} ${cp(x.to)}.</span></li>`:`<li><span class="tg txt">Patch</span><span><b>${esc(x.k.name)}</b> — o texto/efeito da carta foi alterado (errata ou patch).<details><summary>Ver o que mudou</summary><p class="old"><b>Antes:</b> ${esc(x.old)}</p><p><b>Agora:</b> ${esc(x.now)}</p></details></span></li>`).join('')}</ul>
+ <div class="row">${ill.length?'<button class="dng" data-a="fixdeck">Remover cópias em excesso</button>':''}<button data-a="ack">Marcar como revisado</button></div></div>`}
+const REF=new Set();
+async function refreshDeck(c){if(!c||REF.has(c.id))return;REF.add(c.id);const d=S.decks[c.id];if(!d)return;
+ const ids=[...new Set([...d.main,...d.extra])].filter(id=>S.cache[id]&&!S.cards.some(x=>x.id==id));if(!ids.length)return;
+ try{let ch=false;for(let i=0;i<ids.length;i+=60){const r=await fetch('https://db.ygoprodeck.com/api/v7/cardinfo.php?id='+ids.slice(i,i+60).join(',')),j=await r.json();
+   for(const o of(j.data||[])){const n=norm(o),old=S.cache[n.id];if(old&&(old.desc!==n.desc||JSON.stringify(old.ban)!==JSON.stringify(n.ban))){S.cache[n.id]=n;ch=true}}}
+  if(ch){save();if(view=='decks'&&cur()&&cur().id==c.id)drawDeck()}}catch(e){}}
+function deckHTML(c){
+ const d=deckOf(c.id),can=isUnlocked(c),my=isMyChar(c);
+ const ord=ids=>[...ids].filter(getCard).sort((a,b)=>{const x=getCard(a),y=getCard(b);return FR.indexOf(x.frame)-FR.indexOf(y.frame)||x.name.localeCompare(y.name)});
+ const grid=ids=>ids.length?`<div class="dg">${ord(ids).map(id=>cimg(getCard(id))).join('')}</div>`:'<p class="mu">Vazio.</p>';
+ return`<div class="top"><div><h2>Deck de ${esc(c.name)}</h2>${my?'<span class="tag" style="border-color:#2a9d5c;color:#6fd69a">Meu personagem</span>':''}</div><div class="row"><button data-a="decklist">← Personagem</button><button data-a="mkdeck">Criar deck</button>${can?`<button class="pri" data-a="drawer">${dr?'Fechar biblioteca':'Adicionar cartas'}</button><button data-a="expdeck" data-v="${c.id}">Exportar deck</button><button data-a="impdeck" data-v="${c.id}">Importar deck</button><button data-a="save">Salvar deck</button><button data-a="clear">Limpar deck</button>`:''}</div></div>
+ ${!can?`<div class="lkbox"><b>Deck protegido por senha</b><p>Digite a senha de <b>${esc(c.name)}</b> para ver e editar este deck.</p><button class="pri" data-a="unlock" data-v="${c.id}|deck">Digitar senha</button></div>`:`
+ <div class="row"><label class="mu">Formato <select id="dfmt">${d.fmt?'':'<option value=""></option>'}${['TCG','VIN','REV'].map(k=>`<option value="${k}" ${k==d.fmt?'selected':''}>${FMTS[k]}</option>`).join('')}</select></label>${d.fmt=='VIN'?'<span class="mu">Sem banlist: até 3 cópias (o limite das cartas custom continua valendo).</span>':''}${!DM&&hasPw(c)?(my?`<button data-a="clrMy">Esquecer meu personagem</button>`:`<button data-a="setMy" data-v="${c.id}">Marcar como meu personagem</button>`):''}</div>
+ ${alertHTML(c)}
+ <section><h3>Deck principal <small>${d.main.length} cartas</small></h3>${grid(d.main)}</section>
+ <section><h3>Deck adicional <small>${d.extra.length} de 15</small></h3>${grid(d.extra)}</section>`}`}
+const drawDeck=()=>{const c=cur(),p=$('#deckp');if(c&&p){p.innerHTML=deckHTML(c);hydrate()}};
+const charBadge=c=>{if(DM)return hasPw(c)?'<span class="lkbadge open">Com senha</span>':'<span class="lkbadge nopw">Defina uma senha</span>';if(isMyChar(c))return'<span class="lkbadge me">Meu personagem</span>';return isUnlocked(c)?'<span class="lkbadge open">Desbloqueado</span>':'<span class="lkbadge">🔒 Bloqueado</span>'};
+const deckCardHTML=c=>{const d=S.decks[c.id]||{main:[],extra:[]},can=isUnlocked(c),u=c.imgs&&c.imgs[0]?imgUrl(c.imgs[0]):'';
+ return`<button class="deck-roster-card" data-a="opendeck" data-v="${c.id}"><span class="deck-face">${u?`<img src="${esc(u)}" alt="" loading="lazy">`:`<i>${esc((c.name||'?')[0])}</i>`}</span><span class="deck-roster-info"><b>${esc(c.name)}</b><small>${can?`${d.main.length} cartas principais · ${d.extra.length} adicionais`:'Toque para digitar a senha'}</small><span class="deck-roster-status">${can?'Deck liberado':'🔒 Protegido por senha'}</span></span></button>`};
+function vDecks(){
+ const my=getMyChar(),myC=my&&S.chars.find(x=>x.id==my.id);
+ if(!S.chars.length)return`<div class="empty"><p>Nenhum personagem ainda.</p><button class="pri" data-a="newch">Criar personagem</button></div>`;
+ if(deckMode=='list'){
+  return`<div class="top"><h2>Deck</h2><div class="row">${myC?`<button class="pri" data-a="gomy">Meu personagem (${esc(myC.name)})</button>`:''}<button class="${myC?'':'pri'}" data-a="mkdeck">Criar deck</button><button data-a="newch">Novo personagem</button></div></div>
+  <div class="deck-roster" id="fcg">${S.chars.map(deckCardHTML).join('')}</div>`}
+ const c=cur();
+ if(!c)return`<div class="empty"><p>Nenhum personagem selecionado.</p><button class="pri" data-a="decklist">Ver personagem</button></div>`;
+ const can=isUnlocked(c);
+ return`<div class="chips">${S.chars.map(x=>`<button class="chip ${x.id==c.id?'on':''}" data-a="sel" data-v="${x.id}">${x.imgs&&x.imgs[0]?`<img src="${imgUrl(x.imgs[0])}" alt="" decoding="async">`:`<i>${esc((x.name||'?')[0])}</i>`}${esc(x.name)}${!isUnlocked(x)?' 🔒':''}${can&&deckIssues(x,false).n?'<span class="dot" title="Deck com alertas"></span>':''}</button>`).join('')}</div>
+ <div class="split"><aside class="stage">${galHTML(c,false)}
+  ${(c.imgs||[]).length>1?`<div class="ths" data-c="${c.id}">${c.imgs.map((u,i)=>`<img src="${imgUrl(u)}" alt="" decoding="async" class="${i==(c.i||0)?'on':''}" data-a="gal" data-v="${c.id}|=${i}">`).join('')}</div>`:''}
+  <h2>${esc(c.name)}</h2>${can&&nickOf(c)?`<p class="ti">“${esc(nickOf(c))}”</p>`:''}${can&&c.arch?`<span class="tag">${esc(c.arch)}</span>`:''}${can&&c.phrase?`<p class="qt">“${esc(c.phrase)}”</p>`:''}${can&&favOf(c)?`<div class="fav sm"><div class="fi">${cimg(favOf(c),false,true)}</div><span>${esc(c.fav)}</span></div>`:''}</aside>
+ <div class="deckp" id="deckp">${deckHTML(c)}</div></div>${dr&&can?drawerHTML(c):''}`}
+function deckPickModal(){
+ if(!S.chars.length)return toast('Nenhum personagem disponível ainda.');
+ modal(`<h2>Criar deck</h2><p class="mu small">Escolha um personagem para montar, importar ou exportar o deck.</p>
+ <div class="dpgrid">${S.chars.map(c=>{const d=S.decks[c.id]||{main:[],extra:[]},can=isUnlocked(c),my=isMyChar(c);
+  return`<button class="dpcard" data-a="opendeck" data-v="${c.id}">${c.imgs&&c.imgs[0]?`<img src="${imgUrl(c.imgs[0])}" alt="">`:`<i>${esc((c.name||'?')[0])}</i>`}<span class="info"><b>${esc(c.name)}</b><small>${my?'Meu personagem · ':''}${can?`${d.main.length}+${d.extra.length} cartas${d.fmt?' · '+FMTS[d.fmt]:''}`:'🔒 Protegido por senha'}</small></span></button>`}).join('')}</div>
+ <div class="fsub"><p class="mu small" style="margin:0">Atalhos de importar / exportar deck:</p><div class="row"><button data-a="impdeck" data-v="">Importar deck…</button><button data-a="expdeckpick">Exportar deck…</button><button data-a="close">Fechar</button></div></div>`)}
+function unlockModal(id,after){const c=S.chars.find(x=>x.id==id);if(!c)return;
+ modal(`<h2>🔒 ${esc(c.name)}</h2><p class="mu">Digite a senha deste personagem para acessar as informações extras e o deck.</p>
+ <div class="fm" style="margin-top:10px"><label><span>Senha</span><input id="upw" type="password" autocomplete="current-password" placeholder="Digite a senha"></label>
+ <label class="chk"><input type="checkbox" id="umy" checked> Salvar como <b>Meu personagem</b> neste navegador</label>
+ <div class="row"><button class="pri" data-a="dounlock" data-v="${esc(c.id)}|${esc(after||'')}">Desbloquear</button><button data-a="close">Cancelar</button></div></div>`);
+ setTimeout(()=>$('#upw')?.focus(),60)}
+function exportDeckModal(){const opts=S.chars.filter(isUnlocked);if(!opts.length)return toast('Desbloqueie um personagem primeiro.');
+ modal(`<h2>Exportar deck</h2><div class="dpgrid">${opts.map(c=>{const d=S.decks[c.id]||{main:[],extra:[]};return`<button class="dpcard" data-a="expdeck" data-v="${c.id}">${c.imgs&&c.imgs[0]?`<img src="${imgUrl(c.imgs[0])}" alt="">`:`<i>${esc((c.name||'?')[0])}</i>`}<span class="info"><b>${esc(c.name)}</b><small>${d.main.length}+${d.extra.length} cartas</small></span></button>`}).join('')}</div><div class="row" style="margin-top:12px"><button data-a="close">Fechar</button></div>`)}
+function importDeckModal(){const opts=S.chars.filter(isUnlocked);if(!opts.length)return toast('Desbloqueie um personagem primeiro.');
+ modal(`<h2>Importar deck</h2><p class="mu small">Escolha em qual personagem deseja importar o arquivo .json do deck.</p><div class="dpgrid">${opts.map(c=>`<button class="dpcard" data-a="impdeck" data-v="${c.id}">${c.imgs&&c.imgs[0]?`<img src="${imgUrl(c.imgs[0])}" alt="">`:`<i>${esc((c.name||'?')[0])}</i>`}<span class="info"><b>${esc(c.name)}</b><small>${esc(c.arch||'')}</small></span></button>`).join('')}</div><div class="row" style="margin-top:12px"><button data-a="close">Fechar</button></div>`)}
+async function exportDeck(id){const c=S.chars.find(x=>x.id==id);if(!c)return;if(!isUnlocked(c))return unlockModal(id,'expdeck');
+ const d=deckOf(c.id),ids=[...new Set([...d.main,...d.extra])],cards={};
+ ids.forEach(k=>{const card=getCard(k);if(card&&!card.custom)cards[k]=slim(card)});
+ const payload={app:'yugioh-revenant',type:'deck',v:1,charId:c.id,charName:c.name,fmt:d.fmt||'',main:[...d.main],extra:[...d.extra],cards};
+ const saved=await saveFile(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}),`deck-${safeName(c.name)}.json`,'Deck JSON','.json','application/json');
+ if(saved)toast('Deck de '+c.name+' exportado.')}
+async function importDeckText(targetId,text){let j;try{j=JSON.parse(text)}catch(e){return toast('Arquivo de deck inválido.')}
+ if(!j||!Array.isArray(j.main)||!Array.isArray(j.extra))return toast('Formato de deck inválido.');
+ const c=S.chars.find(x=>x.id==targetId);if(!c)return toast('Personagem não encontrado.');if(!isUnlocked(c))return unlockModal(targetId,'deck');
+ if(j.cards&&typeof j.cards=='object'){for(const[id,card]of Object.entries(j.cards))if(card&&!card.custom)S.cache[id]=card}
+ const main=j.main.map(String),extra=j.extra.map(String),miss=[...new Set([...main,...extra])].filter(id=>!getCard(id));
+ S.decks[c.id]={main,extra,fmt:j.fmt||deckOf(c.id).fmt||'',snap:{},snapFmt:j.fmt||''};
+ (S.mod=S.mod||{})[c.id]=1;S.sel=c.id;save();view='decks';deckMode='edit';ACT.close();render();
+ toast('Deck importado para '+c.name+(miss.length?' ('+miss.length+' carta(s) custom ausente(s)).':'.'))}
+function fmtModal(then){pendAct=then;
+ modal(`<h2>Qual será o formato deste deck?</h2><p class="mu">As regras de cópias na montagem seguem o formato escolhido. Você pode trocar depois, no topo do deck.</p>
+ <div class="fmts">${[['TCG','TCG','Banlist oficial TCG: cartas proibidas, limitadas e semi-limitadas.'],['VIN','Vintage','Sem banlist: até 3 cópias de cada carta (o limite definido nas cartas custom continua valendo).'],['REV','Revenant','Banlist Revenant, criada pelo mestre a partir da oficial.']].map(([k,t,d])=>`<button class="fmtb" data-a="setfmt" data-v="${k}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>`)}
+function addCard(id){const c=getCard(id),ch=cur();if(!c)return;if(!ch)return toast('Nenhum personagem selecionado.');
+ if(!isUnlocked(ch))return unlockModal(ch.id,'deck');
+ const d=deckOf(ch.id);if(!d.fmt)return fmtModal(id);
+ const z=EXTRA.includes(c.frame)?'extra':'main',n=[...d.main,...d.extra].filter(x=>x==id).length;
+ const lim=banLim(c);if(n>=lim){const why=(c.custom&&d.fmt!='REV')?' para esta carta.':' (formato '+FMTS[d.fmt]+').';return toast(lim?'Limite de '+lim+(lim==1?' cópia':' cópias')+why:'Carta proibida no formato '+FMTS[d.fmt]+'.')}
+ if(z=='extra'&&d.extra.length>=15)return toast('Deck adicional cheio (15).');
+ if(z=='main'&&d.main.length>=60)return toast('Deck principal cheio (60).');
+ if(!c.custom)S.cache[c.id]=c;d[z].push(id);d.snap=d.snap||{};d.snapFmt=d.fmt;if(!d.snap[id])d.snap[id]={lim:banLimF(c,d.fmt),desc:c.desc||''};(S.mod=S.mod||{})[ch.id]=1;pushHist(c);save();toast(c.name+' entrou no deck de '+ch.name);if(view=='decks')drawDeck()}
+function rmCard(id,quiet){const ch=cur();if(!ch||!isUnlocked(ch))return;const d=deckOf(ch.id);for(const z of['main','extra']){const i=d[z].indexOf(id);if(i>=0){d[z].splice(i,1);break}}(S.mod=S.mod||{})[ch.id]=1;save();if(quiet)return drawDeck();ACT.close();render()}
+
+/* ---------- fichas (antiga página Personagens + ficha livre protegida por senha) ---------- */
+const favOf=c=>c.favId?(S.cards.find(x=>x.id==c.favId)||S.cache[c.favId]||null):(c.fav?S.cards.find(x=>x.name.toLowerCase()==c.fav.toLowerCase())||null:null);
+const plain=h=>h.replace(/ data-a="card" data-v="[^"]*"/,'');
+const favImg=(c,link)=>{const k=favOf(c),h=k?cimg(k,false,true):(c.favImg?`<img src="${esc(imgUrl(c.favImg))}" alt="" decoding="async">`:'');return link?h:plain(h)};
+const sheetFieldsHTML=(c,canEdit)=>{const sh=c.sheet||[];if(!sh.length)return'';
+ return sh.map((r,i)=>canEdit?`<div class="srow"><input class="sk" data-i="${i}" data-c="${c.id}" maxlength="40" value="${esc(r.k)}"><input class="sv" data-i="${i}" data-c="${c.id}" maxlength="300" value="${esc(r.v)}"><button data-a="shdel" data-v="${c.id}|${i}" aria-label="Remover campo">×</button></div>`:`<div class="srow ro"><b>${esc(r.k)}</b><span>${esc(r.v)}</span></div>`).join('')};
+const fcHTML=c=>{const can=isUnlocked(c),my=isMyChar(c),d=S.decks[c.id]||{main:[],extra:[]},all=[...d.main,...d.extra].filter(getCard),ids=all.slice(0,8),na=can?deckIssues(c,false).n:0;
+ let i=0;const it=h=>`<div class="it" style="--i:${i++}">${h}</div>`;
+ return`<article class="fc big"><div class="fci">
+  <div class="front">${charBadge(c)}${galHTML(c,'pflip')}<div class="cap"><b>${esc(c.name)}</b>${can&&nickOf(c)?`<span>“${esc(nickOf(c))}”</span>`:''}</div></div>
+  <div class="back"><div class="bh"><h3>${esc(c.name)}</h3><button class="x" data-a="pclose" aria-label="Fechar">×</button></div>
+  <div class="bd">${can&&nickOf(c)?it(`<span class="k">Alcunha</span><b>“${esc(nickOf(c))}”</b>`):''}
+   ${can&&c.arch?it(`<span class="k">Arquétipo favorito</span><b>${esc(c.arch)}</b>`):''}
+   ${!can?it(`<div class="lkbox"><b>🔒 Informações extras protegidas</b><p>Digite a senha de ${esc(c.name)} para ver lore, ficha, carta favorita e deck.</p><button class="pri" data-a="unlock" data-v="${c.id}|sheet">Digitar senha</button></div>`):`
+    ${c.age?it(`<span class="k">Idade</span><b>${esc(c.age)}</b>`):''}
+    ${c.phrase?it(`<span class="k">Frase marcante</span><i>“${esc(c.phrase)}”</i>`):''}
+    ${c.fav?it(`<span class="k">Carta favorita</span><div class="fav"><div class="fi">${favImg(c,true)}</div><b>${esc(c.fav)}</b></div>`):''}
+    ${c.lore?it(`<span class="k">Lore</span><p class="lore">${esc(c.lore)}</p>`):''}
+    ${it(`<span class="k">Ficha</span><div id="shr-${c.id}">${sheetFieldsHTML(c,DM)}</div>${DM?`<div class="row" style="margin-top:6px"><button data-a="shadd" data-v="${c.id}">+ Campo</button></div>`:''}`)}
+    ${it(`<span class="k">Deck${d.fmt?' · '+FMTS[d.fmt]:''}</span><div class="mini"><span class="pl">${d.main.length} + ${d.extra.length}</span>${ids.map(id=>`<div class="mc">${cimg(getCard(id),false,true)}</div>`).join('')}${all.length>8?`<span class="pl">+${all.length-8}</span>`:''}${na?`<span class="tg ban">${na} ${na==1?'alerta':'alertas'}</span>`:''}</div>`)}`}</div>
+  <div class="bnav">${can?`<button class="pri" data-a="opendeck" data-v="${c.id}">Abrir deck</button>`:`<button class="pri" data-a="unlock" data-v="${c.id}|deck">Criar / Ver deck</button>`}${can&&!DM&&hasPw(c)?(my?`<button data-a="clrMy">Esquecer</button>`:`<button data-a="setMy" data-v="${c.id}">Meu personagem</button>`):''}${DM||c.local?`<button data-a="edch" data-v="${c.id}">Editar</button>`:''}</div></div></div></article>`};
+const thHTML=c=>{const can=isUnlocked(c);return`<article class="fc th sheet-card" data-a="flip" data-v="${c.id}"><div class="front">${charBadge(c)}${galHTML(c,false)}<div class="cap"><b>${esc(c.name)}</b>${can&&nickOf(c)?`<span>“${esc(nickOf(c))}”</span>`:''}${can&&c.phrase?`<span class="ph">“${esc(c.phrase)}”</span>`:''}</div>${can&&c.fav?`<div class="hfav">${favImg(c,false)}</div>`:''}</div>${DM||c.local?`<button type="button" class="thdel dng" data-a="delch" data-v="${c.id}" aria-label="Excluir ${esc(c.name)}">×</button>`:''}</article>`};
+function vSheet(){const my=getMyChar(),myC=my&&S.chars.find(x=>x.id==my.id);
+ return`<div class="top"><h2>Personagem</h2><div class="row">${myC?`<button data-a="flip" data-v="${myC.id}">Meu personagem (${esc(myC.name)})</button>`:''}<button class="pri" data-a="newch">Novo personagem</button></div></div>
+ ${S.chars.length?`<div class="fcg sheet-grid" id="fcg">${S.chars.map(thHTML).join('')}</div>`:'<div class="empty">Nenhum personagem criado ou publicado ainda.</div>'}`}
+function fitChars(){const g=$('#fcg');if(!g)return;const n=g.children.length,W=g.clientWidth||360,H=Math.max(260,innerHeight-(g.getBoundingClientRect().top||150)-14),gap=12;
+ for(let w=240;w>=92;w-=4){const cols=Math.max(1,Math.floor((W+gap)/(w+gap)));if(Math.ceil(n/cols)*(w*1.467+gap)-gap<=H){g.style.setProperty('--cw',w+'px');return}}
+ g.style.setProperty('--cw','92px')}
+function openProfile(id){const c=S.chars.find(x=>x.id==id),p=$('#pov');if(!c||!p)return;p.innerHTML=`<div class="pbk" data-a="pclose"></div>${fcHTML(c)}`;p.classList.add('on');hydrate();
+ requestAnimationFrame(()=>requestAnimationFrame(()=>{const f=p.querySelector('.fc');f&&f.classList.add('open')}))}
+function closeProfile(){const p=$('#pov');if(p){p.classList.remove('on');p.innerHTML=''}}
+function editChar(id){if(!DM&&id&&!P.chars.some(c=>c.id==id))return toast('Você só pode editar os personagens que criou neste navegador.');
+ ed=id?JSON.parse(JSON.stringify(S.chars.find(c=>c.id==id))):{id:null,name:'',age:'',nick:'',arch:'',phrase:'',fav:'',favId:'',lore:'',imgs:[],i:0,sheet:[],pwHash:''};
+ ed.imgs=ed.imgs||[];if(!ed.nick&&ed.title)ed.nick=ed.title;
+ modal(`<div class="bh"><h2>${id?'Editar':'Novo'} personagem</h2><button type="button" class="x" data-a="close" aria-label="Fechar criação de personagem">×</button></div><div class="fm" style="margin-top:12px">
+  <div class="g2"><label><span>Nome</span><input id="cn" maxlength="60" value="${esc(ed.name)}"></label><label><span>Idade</span><input id="cg" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="3" value="${esc(ed.age)}"></label></div>
+  <div class="g2"><label><span>Alcunha de Duelista</span><input id="ct" maxlength="60" value="${esc(ed.nick)}"></label><label><span>Arquétipo favorito</span><input id="ca" list="archl" maxlength="40" value="${esc(ed.arch)}"></label></div>
+  <label><span>Frase marcante</span><input id="cp" maxlength="160" value="${esc(ed.phrase)}"></label>
+  <label><span>Carta favorita (digite para buscar na biblioteca)</span><input id="cfav" autocomplete="off" maxlength="80" value="${esc(ed.fav)}"></label><div id="favs" class="sugg"></div><div id="favp"></div>
+  <label><span>Informações adicionais</span><textarea id="cl" rows="5">${esc(ed.lore)}</textarea></label>
+  ${DM?`<div class="fsub"><label><span>Senha do personagem ${ed.pwHash?'(já definida — deixe vazio para manter)':'(obrigatória para proteger o personagem)'}</span><input id="cpw" type="password" autocomplete="new-password" placeholder="Nova senha"></label><p class="hint">Visitantes precisam dela para abrir detalhes e editar o deck. Deixe vazio para manter a senha atual.</p></div>`:`<p class="hint">Este personagem e seu deck ficam salvos apenas neste navegador.</p>`}
+  <label><span>Foto do personagem (a primeira é o retrato)</span><input type="file" id="cfile" accept="image/*" multiple></label><div id="thumbs"></div>
+  <div class="row"><button class="pri" data-a="savech">Salvar</button><button data-a="close">Cancelar</button>${id?`<button class="dng" data-a="delch" data-v="${id}">Excluir</button>`:''}</div></div>`);thumbs();favPrev()}
+function favPrev(){const k=favOf(ed),p=$('#favp');if(p)p.innerHTML=ed.fav?`<div class="favsel">${k?`<div class="fi">${plain(cimg(k,false,true))}</div>`:''}<b>${esc(ed.fav)}</b><button type="button" data-a="favclr" aria-label="Remover">×</button></div>`:'';hydrate()}
+let fsT,SUG=[];
+function favSuggest(q){clearTimeout(fsT);fsT=setTimeout(async()=>{q=q.trim().toLowerCase();if(!$('#favs'))return;if(q.length<2){$('#favs').innerHTML='';return}
+ const mine=S.cards.filter(c=>c.name.toLowerCase().includes(q)).slice(0,5);let off=[];
+ try{if(DBM)off=DBM.filter(c=>c.name.toLowerCase().includes(q)).slice(0,6).map(inf);else{const j=await(await fetch('https://db.ygoprodeck.com/api/v7/cardinfo.php?num=6&offset=0&sort=name&fname='+encodeURIComponent(q))).json();off=(j.data||[]).map(norm)}}catch(e){}
+ const b=$('#favs');if(!b)return;SUG=[...mine,...off];b.innerHTML=SUG.map((c,i)=>`<button type="button" class="sg1" data-a="favpick" data-v="${i}"><span class="fi">${plain(cimg(c,false,true))}</span><span>${esc(c.name)}${c.custom?' <small>(custom)</small>':''}</span></button>`).join('');hydrate()},220)}
+const LK=new Set();
+async function lookupFav(id){const c=S.chars.find(x=>x.id==id);if(!c||!c.fav||c.favId||favOf(c))return;
+ try{const api='https://db.ygoprodeck.com/api/v7/cardinfo.php?';let d=(await(await fetch(api+'name='+encodeURIComponent(c.fav))).json()).data;
+  if(!d)d=(await(await fetch(api+'num=1&offset=0&fname='+encodeURIComponent(c.fav))).json()).data;
+  if(d&&d[0]){const k=norm(d[0]);S.cache[k.id]=k;c.favId=k.id;c.fav=k.name;save();if(view=='sheet'||view=='decks')render()}}catch(e){}}
+const thumbs=()=>{const t=$('#thumbs');if(t)t.innerHTML=ed.imgs.map((u,i)=>`<span class="th"><img src="${imgUrl(u)}" alt=""><button data-a="rmimg" data-v="${i}" aria-label="Remover imagem">×</button></span>`).join('')};
+
+/* ---------- biblioteca ---------- */
+const dflt=()=>({attr:'',race:'',arch:'',lmin:'',lmax:'',amin:'',amax:'',dmin:'',dmax:'',sort:'name',dir:'asc'});
+let lib={e:'',mode:'api',all:[],src:'off',list:[],more:false,msg:'',q:'',t:'',busy:false,loaded:false,fo:false,selMode:false,f:dflt()};
+const TYPES=[['','Todos'],['normal','Monstro Normal'],['efeito','Monstro de Efeito'],['ritual','Ritual'],['fusao','Fusão'],['sincro','Sincro'],['xyz','Xyz'],['link','Link'],['magia','Magia'],['armadilha','Armadilha']];
+const advF=()=>{const f=lib.f;return!!(lib.e||lib.t||f.attr||f.race||f.arch||f.lmin||f.lmax||f.amin||f.amax||f.dmin||f.dmax||f.sort!='name'||f.dir!='asc')};
+const FI={q:'q',e:'qe',t:'t'},FF={attr:'fa',race:'fr',arch:'fh',lmin:'flmin',lmax:'flmax',amin:'fatmin',amax:'fatmax',dmin:'fdmin',dmax:'fdmax',sort:'fs',dir:'fd'};
+function readFilters(){if(!$('#q'))return;
+ for(const[k,id]of Object.entries(FI)){const el=$('#'+id);if(el)lib[k]=el.value.trim()}
+ for(const[k,id]of Object.entries(FF)){const el=$('#'+id);if(!el)continue;let v=el.value.trim();if(/^[lad](min|max)$/.test(k)){v=v.replace(/\D/g,'').slice(0,k[0]=='l'?2:5);if(el.value!==v)el.value=v}lib.f[k]=v}}
+function matchF(c){const f=lib.f,mon=!ST.includes(c.frame);
+ if(lib.q&&!(c.name||'').toLowerCase().includes(lib.q.toLowerCase()))return false;
+ if(lib.e){const d=((c.desc||'')+' '+(c.ptext||'')).toLowerCase();if(!lib.e.toLowerCase().split(/\s+/).filter(Boolean).every(w=>d.includes(w)))return false}
+ if(lib.t&&c.frame!==lib.t)return false;
+ if(f.attr&&(!mon||(c.attr||'').toUpperCase()!==f.attr))return false;
+ if(f.race&&(c.race||'')!==f.race)return false;
+ if(f.arch&&!(c.arch||'').toLowerCase().includes(f.arch.toLowerCase()))return false;
+ const rg=(v,a,b)=>{if(a===''&&b==='')return true;if(!mon)return false;const n=parseInt(v,10);if(isNaN(n)||n<0)return false;return(a===''||n>=+a)&&(b===''||n<=+b)};
+ return rg(c.level,f.lmin,f.lmax)&&rg(c.atk,f.amin,f.amax)&&rg(c.def,f.dmin,f.dmax)}
+const cmpF=()=>{const k=lib.f.sort,d=lib.f.dir=='desc'?-1:1,val=c=>{const n=parseInt(k=='level'?c.level:k=='atk'?c.atk:c.def,10);return isNaN(n)?-1:n};
+ return k=='name'?(a,b)=>d*a.name.localeCompare(b.name):(a,b)=>d*(val(a)-val(b))||a.name.localeCompare(b.name)};
+const selOn=()=>DM&&lib.selMode&&lib.src=='cus'&&view=='lib';
+const selBar=()=>DM&&lib.src=='cus'&&view=='lib'?`<div class="bar"><button data-a="selmode">${lib.selMode?'Cancelar seleção':'Selecionar para excluir'}</button>${lib.selMode?`<button data-a="selall">Marcar todas</button><button class="dng" data-a="delsel">Excluir (<b id="seln">${SELC.size}</b>)</button>`:''}</div>`:'';
+const limBtns=c=>{const r=REVI(c.id),cu=r?r.lim:3;return`<div class="lim">${[0,1,2,3].map(n=>`<button class="${n==cu?'on':''}" data-a="setlim" data-v="${c.id}|${n}" aria-label="Limite ${n}">${n}</button>`).join('')}</div>`};
+const tile=(c,f)=>{f=f||VF();const x=banStF(c,f),n=banLimF(c,f);
+ return`<div class="tile${selOn()&&SELC.has(c.id)?' on':''}">${cimg(c)}${x?`<span class="bl bl${n}" title="${BANPT[x]}">${n}</span>`:''}${view=='decks'?`<button class="add" data-a="add" data-v="${c.id}" aria-label="Adicionar ${esc(c.name)} ao deck">+</button>`:''}<div class="nm">${esc(c.name)}</div>${revEdit()?limBtns(c):''}${selOn()?`<span class="ck ${SELC.has(c.id)?'on':''}">✓</span>`:''}</div>`};
+const hasQuery=()=>!!(lib.q.length>=2||advF());
+function histHTML(srcFilter){
+ const h=getHistCards().filter(c=>srcFilter=='cus'?c.custom:srcFilter=='off'?!c.custom:true).slice(0,15);
+ if(!h.length)return'';
+ return`<div class="hhead"><h4>Últimas cartas pesquisadas (${h.length}/15)</h4><button data-a="clrhist">Limpar histórico</button></div><div class="lg">${h.map(c=>tile(c)).join('')}</div>`}
+function resHTML(){
+ if(lib.src=='off'){
+  if(!hasQuery())return histHTML('off');
+  return(lib.msg?`<p class="mu">${esc(lib.msg)}</p>`:'')+`<div class="lg">${lib.list.map(c=>tile(c)).join('')}</div>`+(lib.more?`<div class="row" style="justify-content:center;margin-top:12px"><button data-a="more">${lib.busy?'Carregando…':'Carregar mais'}</button></div>`:'')}
+ if(!lib.q&&!advF()&&!lib.showAllCus){
+  const h=histHTML('cus');
+  return h+(S.cards.length?`<div class="row" style="margin-top:12px"><button data-a="allcus">Mostrar todas as cartas custom (${S.cards.length})</button></div>`:'')}
+ const l=S.cards.filter(matchF).sort(cmpF());
+ return(lib.showAllCus&&!lib.q&&!advF()?`<div class="hhead"><h4>Todas as cartas custom (${l.length})</h4><button data-a="allcus">Voltar ao histórico</button></div>`:'')+(l.length?`<div class="lg">${l.map(c=>tile(c)).join('')}</div>`:`<div class="empty">${S.cards.length?'Nenhuma carta com esses filtros.':(DM?'Você ainda não criou cartas. Use "Criar carta" no menu.':'Nenhuma carta custom publicada ainda.')}</div>`)}
+let io=null;
+function watch(){if(io){io.disconnect();io=null}}
+const drawRes=()=>{const r=$('#res');if(r){r.innerHTML=resHTML();hydrate()}};
+const fopt=(l,cur)=>l.map(([v,t])=>`<option value="${esc(v)}" ${v==cur?'selected':''}>${t}</option>`).join('');
+const numF=(id,v,l)=>`<label class="fl"><span>${l}</span><input id="${id}" inputmode="numeric" autocomplete="off" value="${esc(v)}"></label>`;
+const libBar=()=>{const f=lib.f,adv=advF();return`<div class="bar"><div class="seg"><button class="${lib.src=='off'?'on':''}" data-a="src" data-v="off">Cartas oficiais</button><button class="${lib.src=='cus'?'on':''}" data-a="src" data-v="cus">Minhas cartas (${S.cards.length})</button></div></div>
+ ${selBar()}<div class="bar"><label class="fl lb"><span>Nome da carta</span><input id="q" type="search" autocomplete="off" value="${esc(lib.q)}"></label><label class="fl lb"><span>Efeito</span><input id="qe" type="search" autocomplete="off" value="${esc(lib.e)}"></label><button class="pri" data-a="dosearch">Buscar</button></div>
+ <details class="flt" ${adv||lib.fo?'open':''}><summary>Filtros${adv?' (ativos)':''}</summary><div class="fg">
+  <label class="fl"><span>Tipo de carta</span><select id="t">${fopt(TYPES,lib.t)}</select></label>
+  <label class="fl"><span>Atributo</span><select id="fa">${fopt([['','Todos'],...ATTRS.map(a=>[a,a])],f.attr)}</select></label>
+  <label class="fl full"><span>Tipo de monstro / Magia / Armadilha</span><select id="fr"><option value="">Todos</option><optgroup label="Monstro">${fopt(RACES.map(r=>[r,r]),f.race)}</optgroup><optgroup label="Magia / Armadilha">${fopt(SPRACE.map(r=>[r,r]),f.race)}</optgroup></select></label>
+  <label class="fl full"><span>Arquétipo</span><input id="fh" list="archl" autocomplete="off" value="${esc(f.arch)}"></label>
+  <div class="rg">${numF('flmin',f.lmin,'Nível/Rank/Link de')}${numF('flmax',f.lmax,'até')}</div>
+  <div class="rg">${numF('fatmin',f.amin,'ATK de')}${numF('fatmax',f.amax,'até')}</div>
+  <div class="rg">${numF('fdmin',f.dmin,'DEF de')}${numF('fdmax',f.dmax,'até')}</div>
+  <div class="rg"><label class="fl"><span>Ordenar por</span><select id="fs">${fopt([['name','Nome'],['atk','ATK'],['def','DEF'],['level','Nível']],f.sort)}</select></label><label class="fl"><span>Ordem</span><select id="fd">${fopt([['asc','Crescente'],['desc','Decrescente']],f.dir)}</select></label></div>
+  <button type="button" class="full" data-a="clrf">Limpar filtros</button></div></details>`};
+const pimg=c=>c.custom?`<img ${csrc(c,BS)?`src="${csrc(c,BS)}" `:''}data-cc="${c.id}" data-sc="${BS}" alt="">`:`<img src="${c.big||c.img}" alt="">`;
+const hpHTML=c=>{const mon=!ST.includes(c.frame);return`${pimg(c)}<h3>${esc(c.name)}</h3><p class="mu">[${esc(tl(c))}]${mon&&c.attr?'<br>Atributo: '+esc(c.attr):''}${mon?`<br>${c.frame=='link'?'Link':c.frame=='xyz'?'Rank':'Nível'} ${esc(c.level)}<br>ATK ${esc(v_(c.atk))}${c.frame=='link'?'':' / DEF '+esc(v_(c.def))}`:''}</p>${banNote(c)}<p class="dsc">${esc(c.desc)}</p>`};
+const vLib=()=>`<div class="libw"><div>${libBar()}<div id="res">${resHTML()}</div></div><aside id="hp" class="hp"></aside></div>`;
+const drawerHTML=c=>`<aside class="drawer"><div class="top"><h3>Adicionar ao deck de ${esc(c.name)} · ${FMTS[FMT()]}</h3><button data-a="drawer">Fechar</button></div>
+ <div class="dbody"><div>${libBar()}<div id="res">${resHTML()}</div></div><aside id="hp" class="hp"></aside></div></aside>`;
+
+/* base local de cartas: permite pesquisar pelo texto do efeito (a API não tem esse filtro) */
+const inf=c=>({...c,img:'https://images.ygoprodeck.com/images/cards_small/'+c.id+'.jpg',big:'https://images.ygoprodeck.com/images/cards/'+c.id+'.jpg'});
+let DBM=null,DBP=null;
+const fetchTimed=(url,ms=8000,options={})=>{const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),ms);return fetch(url,{...options,signal:ctl.signal}).finally(()=>clearTimeout(timer))};
+function loadDB(){if(DBM)return Promise.resolve(DBM);if(DBP)return DBP;
+ DBP=(async()=>{
+  let cards=null,ver='';
+  // The bundled snapshot is authoritative: it avoids stale browser caches and API rate limits.
+  try{const r=await fetchTimed('cartas.json',12000,{cache:'no-store'});if(r.ok){const j=await r.json();if(Array.isArray(j.cards)&&j.cards.length){cards=j.cards;ver=j.ver||''}}}catch(e){}
+  if(cards){DBM=cards;kv.set('DB',{t:Date.now(),ver,cards}).catch(()=>{});return DBM}
+  let rec=null;try{rec=await kv.get('DB')}catch(e){}
+  if(rec&&Array.isArray(rec.cards)&&rec.cards.length)return DBM=rec.cards;
+  const r=await fetchTimed('https://db.ygoprodeck.com/api/v7/cardinfo.php',15000);if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json();
+  cards=(j.data||[]).map(o=>{const c=norm(o);delete c.img;delete c.big;return c});
+  try{ver=(await(await fetchTimed('https://db.ygoprodeck.com/api/v7/checkDBVer.php',8000)).json())[0].database_version}catch(e){}
+  DBM=cards;kv.set('DB',{t:Date.now(),ver,cards}).catch(()=>{});return DBM})();
+ DBP.catch(()=>{DBP=null});return DBP}
+let sTm,sId=0,sAb=null;
+async function search(more){
+ readFilters();
+ if(lib.src=='cus'){drawRes();return}
+ if(!hasQuery()){if(sAb)sAb.abort();lib.list=[];lib.more=false;lib.busy=false;lib.msg='';return drawRes()}
+ if(more&&(lib.busy||!lib.more))return;
+ lib.loaded=true;const my=++sId;
+ lib.mode='db';lib.busy=true;lib.msg=DBM?'Buscando?':'Carregando a biblioteca local?';drawRes();
+ let db;try{db=await loadDB()}catch(err){if(my==sId){lib.busy=false;lib.msg='N?o foi poss?vel carregar a base de cartas ('+err.message+').';drawRes()}return}
+ if(my!=sId)return;
+ if(more)lib.list=lib.all.slice(0,lib.list.length+24).map(inf);
+ else{lib.all=db.filter(matchF).sort(cmpF());lib.list=lib.all.slice(0,24).map(inf)}
+ lib.more=lib.all.length>lib.list.length;lib.busy=false;lib.msg=lib.all.length?lib.all.length+' cartas encontradas':'Nenhuma carta encontrada.';return drawRes()}
+const searchSoon=()=>{clearTimeout(sTm);sTm=setTimeout(()=>search(false),300)};
+
+/* banlists: TCG, OCG (YGOPRODeck) e Revenant (lista do mestre) — caixas colapsáveis sob demanda */
+const BL_OPEN={0:false,1:false,2:false};
+const BG_META=[[0,'Proibidas (0 cópias)'],[1,'Limitadas (1 cópia)'],[2,'Semi-Limitadas (2 cópias)']];
+function banList(f){if(f==='REV')return Object.entries((S.rev&&S.rev.items)||{}).map(([id,it])=>({c:getCard(id)||it.c,lim:it.lim})).filter(x=>x.c);
+ return(BL[f]||[]).map(c=>({c,lim:LIMST.indexOf(c.ban[f])})).filter(x=>x.lim>=0)}
+function banGroupBody(f,n){const q=blq.toLowerCase(),x=banList(f).filter(y=>y.lim==n&&(!q||y.c.name.toLowerCase().includes(q))).sort((a,b)=>a.c.name.localeCompare(b.c.name));
+ if(!x.length)return'<p class="mu">Nenhuma.</p>';
+ if(view=='ban'&&blv=='sum')return`<div class="sc">${x.map(y=>`<div class="st">${cimg(y.c)}</div>`).join('')}</div>`;
+ return`<div class="lg sm">${x.map(y=>tile(y.c,f)).join('')}</div>`}
+function banHTML(f){f=f||bltab();if(f!=='REV'&&!BL[f])return'<p class="mu">Carregando banlist…</p>';
+ const q=blq.toLowerCase(),l=banList(f).filter(x=>!q||x.c.name.toLowerCase().includes(q));
+ return`<div id="sum">${BG_META.map(([n,t])=>{const cnt=l.filter(y=>y.lim==n).length,op=!!BL_OPEN[n];
+  return`<details class="bgroup bg${n}" data-g="${n}" ${op?'open':''}><summary>${t}<small>${cnt} ${cnt==1?'carta':'cartas'} · ${op?'clique para fechar':'clique para carregar'}</small></summary><div class="bg-body">${op?banGroupBody(f,n):''}</div></details>`}).join('')}</div>`}
+function fitSum(){const s=$('#sum');if(!s)return;const W=s.clientWidth||600,H=Math.max(300,innerHeight-(s.getBoundingClientRect().top||150)-16),ns=$$('.bgroup[open]').map(g=>g.querySelectorAll('.st').length).filter(n=>n>0);
+ if(!ns.length)return;
+ for(let w=100;w>=22;w-=2){const cols=Math.max(1,Math.floor((W+3)/(w+3)));let h=0;ns.forEach(n=>{h+=44+Math.ceil(n/cols)*(w*1.457+3)});if(h<=H){s.style.setProperty('--sw',w+'px');return}}
+ s.style.setProperty('--sw','22px')}
+const fitSoon=()=>requestAnimationFrame(()=>{fitSum();fitChars()});
+const banUrl=f=>'https://db.ygoprodeck.com/api/v7/cardinfo.php?banlist='+f;
+async function fetchBL(f){const key='BL_'+f;
+ // Use the packaged banlist data first so the page works without external API access.
+ let source=DBM;if(!source){try{source=await loadDB()}catch{}}
+ if(source){const d=source.filter(c=>c.ban&&c.ban[f]).map(inf);if(d.length){BL[f]=d;kv.set(key,{t:Date.now(),d}).catch(()=>{});return d}}
+ const rec=await kv.get(key).catch(()=>null);if(rec&&rec.d&&rec.d.length){BL[f]=rec.d;return rec.d}
+ const r=await fetchTimed(banUrl(f),8000);if(!r.ok)throw Error('HTTP '+r.status);const j=await r.json(),d=(j.data||[]).map(norm).filter(c=>c.ban[f]);if(!d.length)throw Error('A API n?o devolveu cartas na lista.');BL[f]=d;kv.set(key,{t:Date.now(),d}).catch(()=>{});if(DM){try{noteBL(f,d)}catch(e){console.error('Falha ao registrar mudan?a da banlist:',e)}}return d}
+async function loadBan(){const f=bltab(),el=()=>view=='ban'&&$('#banres');
+ if(el()){el().innerHTML=banHTML(f);hydrate();fitSoon()}if(f==='REV'||BL[f])return;
+ try{await fetchBL(f)}catch(e){if(el())el().innerHTML='<p class="mu">Não foi possível carregar a banlist '+f+' ('+esc(e.message)+').</p><p><button data-a="retryban">Tentar de novo</button></p>';return}
+ if(el()&&f==bltab()){el().innerHTML=banHTML(f);hydrate();fitSoon()}}
+function vBan(){const f=bltab(),ed=revEdit(),n=Object.keys((S.rev&&S.rev.items)||{}).length;return`<div class="libw"><div><div class="top"><h2>Banlist</h2><div class="row"><div class="seg">${['TCG','OCG','REV'].map(k=>`<button class="${k==f?'on':''}" data-a="blf" data-v="${k}">${FMTS[k]}</button>`).join('')}</div><div class="seg"><button class="${blv=='list'?'on':''}" data-a="blv" data-v="list">Lista</button><button class="${blv=='sum'?'on':''}" data-a="blv" data-v="sum">Resumo</button></div></div></div>
+ ${ed?`<h3>Adicionar ou ajustar cartas</h3>${libBar()}<div id="res">${resHTML()}</div><h3 style="margin-top:22px">Lista atual <small id="revn">${n} cartas</small></h3>`:''}
+ <label class="fl bf"><span>Nome</span><input id="bq" type="search" value="${esc(blq)}"></label><div id="banres"></div></div><aside id="hp" class="hp"></aside></div>`}
+const slim=c=>c.custom?undefined:{id:c.id,name:c.name,type:c.type,frame:c.frame,desc:c.desc,atk:c.atk,def:c.def,level:c.level,attr:c.attr,race:c.race,tline:c.tline,arch:c.arch,ban:c.ban,img:c.img||'https://images.ygoprodeck.com/images/cards_small/'+c.id+'.jpg',big:c.big||'https://images.ygoprodeck.com/images/cards/'+c.id+'.jpg'};
+const revRefresh=()=>{drawRes();const b=$('#banres');if(b){b.innerHTML=banHTML('REV');hydrate()}const n=$('#revn');if(n)n.textContent=Object.keys(S.rev.items).length+' cartas'};
+
+/* ---------- detalhe da carta ---------- */
+function showCard(id){const c=getCard(id);if(!c)return;pushHist(c);const ch=cur(),mon=!ST.includes(c.frame),canDeck=ch&&isUnlocked(ch);
+ const n=ch?[...deckOf(ch.id).main,...deckOf(ch.id).extra].filter(x=>x==id).length:0;
+ modal(`<div class="cm"><div>${cimg(c,1)}</div><div><h2>${esc(c.name)}</h2><p class="mu">[${esc(tl(c))}]${mon&&c.attr?'<br>Atributo: '+esc(c.attr):''}${mon?`<br>${c.frame=='link'?'Link':c.frame=='xyz'?'Rank':'Nível'} ${esc(c.level)}<br>ATK ${esc(v_(c.atk))}${c.frame=='link'?'':' / DEF '+esc(v_(c.def))}`:''}${c.arch?'<br>Arquétipo: '+esc(c.arch):''}</p>
+ ${banNote(c)}<p style="white-space:pre-wrap">${esc(c.desc)}</p>
+ <div class="row">${canDeck&&view=='decks'?`<button class="pri" data-a="add" data-v="${id}">Adicionar ao deck de ${esc(ch.name)}</button>`:''}${canDeck&&n&&view=='decks'?`<button data-a="rm" data-v="${id}">Remover uma cópia (${n})</button>`:''}
+ ${c.custom&&DM?`<button data-a="edcard" data-v="${id}">Editar carta</button><button class="dng" data-a="delcard" data-v="${id}">Excluir</button>`:''}<button data-a="close">Fechar</button></div></div></div>`)}
+function modal(h){$('#mbody').innerHTML=h;$('#modal').classList.add('on');hydrate()}
+
+/* ---------- criador de cartas (tudo em inglês, começa vazio) ---------- */
+const blank=()=>({custom:true,kind:'',cat:'',frame:'',fx:false,attr:'',race:'',abil:'',level:'',atk:'',def:'',name:'',arch:'',desc:'',art:'',ax:0,ay:0,az:1,arrows:[],pend:false,scale:'',ptext:'',limit:''});
+let draft=blank();
+const opts=(l,cur)=>'<option value=""></option>'+l.map(x=>{const[v,t]=Array.isArray(x)?x:[x,x];return`<option value="${esc(v)}" ${v==cur&&cur!==''?'selected':''}>${esc(t)}</option>`}).join('');
+const kindOf=f=>f=='magia'?'Spell':f=='armadilha'?'Trap':f?'Monster':'';
+const cardToDraft=c=>{const d={...blank(),...c};d.kind=kindOf(c.frame);d.cat=!c.frame?'':ST.includes(c.frame)?c.race:c.frame;return d};
+const FXF=['fusao','sincro','xyz','link'];
+function vMake(){const d=draft,ar=d.arrows||[],ab=(d.abil||'').split(' / ');return`<div class="mk"><div class="pvw"><img id="pv" alt="Card preview" draggable="false" title="Drag to move · scroll or pinch to zoom"></div>
+ <form id="cf" class="fp" onsubmit="return false" autocomplete="off">
+ <label class="fl"><span>Name</span><input id="f_name" maxlength="60" value="${esc(d.name)}"></label>
+ <label class="fl top grow"><span>Effect</span><textarea id="f_desc">${esc(d.desc)}</textarea></label>
+ <p class="hint" id="fxh">Press Enter in Effect to make this card /Effect.</p>
+ <div class="r2"><label class="fl"><span>Card Type</span><select id="f_kind">${opts(['Monster','Spell','Trap'],d.kind)}</select></label><label class="fl"><span>Category</span><select id="f_cat"></select></label></div>
+ <div class="mo"><div class="r2"><label class="fl"><span>Type</span><select id="f_race">${opts(RACES,d.race)}</select></label><label class="fl"><span>Attribute</span><select id="f_attr">${opts(ATTRS,d.attr)}</select></label></div>
+ <details class="ms" id="msab"><summary><span>Ability</span><b id="abs">${esc(ab.filter(Boolean).join(', '))||'—'}</b></summary><div class="msb">${ABILS.map(a=>`<label><input type="checkbox" class="ab" value="${a}" ${ab.includes(a)?'checked':''}> ${a}</label>`).join('')}</div></details>
+ <div class="rw"><label class="fl s" id="llv"><span id="ll">Level</span><input id="f_level" class="sm" maxlength="2" inputmode="numeric" value="${esc(d.level)}"></label><label class="fl s"><span>ATK</span><input id="f_atk" class="sm" maxlength="4" value="${esc(d.atk)}"></label><label class="fl s" id="ldef"><span>DEF</span><input id="f_def" class="sm" maxlength="4" value="${esc(d.def)}"></label></div>
+ <div class="rw" id="lpt"><label class="chk"><input type="checkbox" id="f_pend" ${d.pend?'checked':''}> Pendulum</label><label class="fl s" id="lsc"><span>Scale</span><input id="f_scale" class="sm" maxlength="2" inputmode="numeric" value="${esc(d.scale)}"></label></div>
+ <label class="fl top" id="lpend"><span>Pend. Effect</span><textarea id="f_ptext" rows="3">${esc(d.ptext)}</textarea></label>
+ <div id="larr" class="fl"><span>Link Markers</span><div class="arr">${[0,1,2,3,'c',4,5,6,7].map(i=>i=='c'?'<i></i>':`<label><input type="checkbox" class="ar" value="${i}" ${ar.includes(i)?'checked':''}></label>`).join('')}</div></div></div>
+ <div class="rw"><label class="fl s"><span>Limit</span><select id="f_limit" class="sm">${opts([1,2,3],d.limit)}</select></label><label class="fl grow1"><span>Archetype</span><input id="f_arch" list="archl" maxlength="40" value="${esc(d.arch)}"></label></div>
+ <div class="rw art"><label class="btn">Browse Image<input type="file" id="f_art" accept="image/*" hidden></label><button type="button" data-a="artreset">Reset</button></div>
+ <div class="row"><button class="pri" data-a="savecard">Save</button><button data-a="dlcard">Download PNG</button><button data-a="copytxt">Copy Text</button><button data-a="newcard">Clear Card</button></div>
+ <div class="row"><button data-a="expcards">Export…</button><button data-a="impcards">Import…</button></div></form></div>`}
+function visFix(){const d=draft,k=d.kind,mon=k!='Spell'&&k!='Trap',lk=d.frame=='link',pe=!!d.pend&&!lk;
+ $$('.mo').forEach(e=>{e.style.display=mon?'':'none';e.classList.toggle('off',!k)});
+ $('#ldef').style.display=lk?'none':'';$('#llv').style.display=lk?'none':'';$('#larr').style.display=lk?'':'none';
+ $('#lpt').style.display=lk?'none':'';$('#lsc').style.visibility=pe?'visible':'hidden';$('#lpend').style.display=pe?'':'none';
+ $('#fxh').style.display=FXF.includes(d.frame)?'':'none';
+ $('#ll').textContent=d.frame=='xyz'?'Rank':'Level'}
+function syncForm(){const d=draft;$('#f_cat').innerHTML=opts(CATS[d.kind]||[],d.cat);$('#f_cat').disabled=!d.kind;visFix();preview()}
+const mech=n=>modal(`<h2>${n} is not available in Revenant</h2><p class="mu">${n} mechanics do not exist in the Revenant format. You can still create the card, but it will not be playable in that format.</p><div class="row"><button class="pri" data-a="close">Understood</button></div>`);
+function cleanNum(id,max){const el=$('#'+id);let s=el.value.replace(/\D/g,'').slice(0,String(max).length);if(s!==''&&+s>max)s=String(max);if(el.value!==s)el.value=s;return s}
+function cleanStat(id){const el=$('#'+id);let s=el.value.replace(/[^0-9?∞]/g,'');if(/[?∞]/.test(s))s=s.match(/[?∞]/)[0];else if(s!==''){if(+s>9999)s='9999';else s=s.slice(0,4)}if(el.value!==s)el.value=s;return s}
+function readForm(){const v=i=>$('#'+i).value,d=draft,k=v('f_kind');
+ if(k!=d.kind){d.kind=k;d.cat='';d.frame='';d.fx=false;d.race='';d.pend=false;return syncForm()}
+ const prev=d.frame,pp=d.pend;d.cat=v('f_cat');
+ if(k=='Monster'){d.frame=d.cat;d.race=v('f_race')}else if(k){d.frame=k=='Spell'?'magia':'armadilha';d.race=d.cat}else d.frame='';
+ Object.assign(d,{name:v('f_name').slice(0,60),desc:v('f_desc'),abil:ABILS.filter(a=>$$('.ab:checked').some(x=>x.value==a)).join(' / '),attr:v('f_attr'),level:cleanNum('f_level',13),atk:cleanStat('f_atk'),def:cleanStat('f_def'),arch:v('f_arch').slice(0,40),limit:v('f_limit')?+v('f_limit'):'',scale:cleanNum('f_scale',13),ptext:v('f_ptext'),pend:$('#f_pend').checked,arrows:$$('.ar:checked').map(x=>+x.value)});
+ d.fx=d.frame=='ritual'||(FXF.includes(d.frame)&&/\n/.test(d.desc));
+ if(d.frame=='link')d.level=String(d.arrows.length);
+ $('#abs').textContent=d.abil.replace(/ \/ /g,', ')||'—';
+ if(d.frame!=prev&&(d.frame=='xyz'||d.frame=='link'))mech(d.frame=='xyz'?'Xyz':'Link');
+ else if(d.pend&&!pp&&d.frame!='link')mech('Pendulum');
+ d.frame!=prev?syncForm():(visFix(),preview())}
+let pvCard=null,pvBusy=false,pvDirty=false,pd=null;
+async function preview(){pvDirty=true;if(pvBusy)return;pvBusy=true;
+ try{while(pvDirty){pvDirty=false;const p=$('#pv'),sc=pd?0.3:Math.min(.7,Math.max(.3,((p&&p.clientHeight)||640)*devicePixelRatio/2031)),d=toLib(draft,sc,await artSrc(draft));
+  if(!pvCard)pvCard=new YGO.YugiohCard({view:mkBox(),resourcePath:RES,data:d});else pvCard.setData(d);
+  await pvCard.ready;const u=(await pvCard.leafer.export('jpg',{screenshot:true,quality:.9,pixelRatio:devicePixelRatio})).data,q=$('#pv');if(q)q.src=u}}
+ catch(e){const q=$('#pv');if(q){q.removeAttribute('src');q.alt='Preview could not be generated'}toast('Preview error: '+e.message)}finally{pvBusy=false}}
+/* reposicionar a arte: arrastar a carta; roda do mouse ou controle muda o zoom */
+function moveArt(dx,dy){const d=draft,[iw,ih]=pd.d,sc=Math.max(1/iw,1/ih)*(d.az||1),dw=iw*sc,dh=ih*sc,cl=v=>Math.max(-1,Math.min(1,v));
+ if(dw>1.0001)d.ax=cl(pd.ax-dx/((dw-1)/2));if(dh>1.0001)d.ay=cl(pd.ay-dy/((dh-1)/2));preview()}
+/* importar e exportar cartas (arquivos .json; pasta escolhida pelo usuário quando o navegador permite) */
+const FSA=!!window.showDirectoryPicker,safeName=s=>(s||'card').replace(/[\\/:*?"<>|]+/g,'_').trim().slice(0,80)||'card';
+async function cardOut(c){const{pub,thumb,...x}=c;x.art=await inl(c.art);return{app:'yugioh-revenant',v:1,card:x}}
+async function getDir(ask){let h=null;try{h=await kv.get('dir')}catch(e){}if(!h)return null;try{let p=await h.queryPermission({mode:'readwrite'});if(p!=='granted'&&ask)p=await h.requestPermission({mode:'readwrite'});return p==='granted'?h:null}catch(e){return null}}
+async function pickDir(){const h=await showDirectoryPicker({mode:'readwrite'});await kv.set('dir',h);return h}
+async function writeCard(dir,c,name){const fh=await dir.getFileHandle((name||safeName(c.name))+'.json',{create:true}),w=await fh.createWritable();await w.write(new Blob([JSON.stringify(await cardOut(c))],{type:'application/json'}));await w.close()}
+const dl=(blob,name)=>{const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)};
+async function saveFile(blob,name,desc,ext,mime){
+ if(window.showSaveFilePicker){
+  try{const h=await window.showSaveFilePicker({suggestedName:name,types:[{description:desc||'Arquivo',accept:{[mime||'application/octet-stream']:[ext||'.json']}}]});
+   const w=await h.createWritable();await w.write(blob);await w.close();return true}
+  catch(e){if(e&&e.name=='AbortError')return false}}
+ dl(blob,name);return true}
+const selCards=()=>$$('.xc:checked').map(x=>S.cards.find(c=>c.id==x.value)).filter(Boolean);
+async function exportTo(dir){const l=selCards();if(!l.length)return toast('Select at least one card.');const used=new Set();
+ for(const c of l){let n=safeName(c.name);if(used.has(n.toLowerCase()))n+='-'+c.id;used.add(n.toLowerCase());await writeCard(dir,c,n)}
+ ACT.close();toast(l.length+' card(s) exported to the folder.')}
+function expModal(){modal(`<h2>Export cards</h2><p class="mu small">${S.cards.length} custom cards. Pick which ones to export.</p>
+ <label class="chk"><input type="checkbox" id="xall" checked> Select all</label>
+ <div class="xl">${S.cards.map(c=>`<label class="chk"><input type="checkbox" class="xc" value="${c.id}" checked> ${esc(c.name||'(no name)')} <small class="mu">${esc(c.arch||'')}</small></label>`).join('')||'<span class="mu">No custom cards yet.</span>'}</div>
+ <div class="row">${FSA?'<button class="pri" data-a="xdir">Choose folder &amp; export</button><button data-a="xsame">Export to saved folder</button>':''}<button ${FSA?'':'class="pri" '}data-a="xfile">Download one file</button><button data-a="close">Cancel</button></div>${FSA?'':'<p class="mu small">This browser cannot pick a folder, so cards are downloaded as one .json file.</p>'}`)}
+function impModal(){modal(`<h2>Import cards</h2><p class="mu small">Choose the .json files exported from this site (one or many)${FSA?', or a whole folder':''}. Cards with the same id or name are updated.</p>
+ <div class="row"><label class="btn">Choose files…<input type="file" id="impc" accept=".json,application/json" multiple hidden></label>${FSA?'<button data-a="idir">Choose folder…</button><button data-a="isame">Saved folder</button>':''}<button data-a="close">Close</button></div><p id="impr" class="mu"></p>`)}
+async function importTexts(texts){let nw=0,up=0;
+ for(const t of texts){let j;try{j=JSON.parse(t)}catch(e){continue}const list=j.cards||(j.card?[j.card]:[]);
+  for(const c0 of list){if(!c0||(!c0.name&&!c0.frame))continue;const c={...c0};c.art=await intern(c.art,true);delete c.pub;delete c.thumb;migCard(c);
+   let i=S.cards.findIndex(x=>x.id==c.id);if(i<0)i=S.cards.findIndex(x=>x.name.toLowerCase()==(c.name||'').toLowerCase());
+   if(i>=0){c.id=S.cards[i].id;S.cards[i]=c;up++}else{c.id=c.id||uid('c');S.cards.push(c);nw++}}}
+ save();const m=nw+' new, '+up+' updated.';const r=$('#impr');if(r)r.textContent=m;toast('Import done: '+m)}
+async function readDir(h){const out=[];for await(const[n,e]of h.entries())if(e.kind=='file'&&/\.json$/i.test(n))out.push(await(await e.getFile()).text());return out}
+
+/* ---------- patch notes ---------- */
+const PT={new:'Nova carta',ban:'Banlist',edit:'Carta editada',char:'Personagem',misc:'Outros'},PG={new:'Novas cartas',ban:'Banlist',edit:'Cartas editadas',char:'Personagens',misc:'Outros'};
+const CF=['name','frame','race','attr','level','atk','def','abil','pend','scale','arch','limit','desc','ptext'];
+const CL={frame:'categoria',race:'tipo',attr:'atributo',level:'nível',atk:'ATK',def:'DEF',abil:'habilidade',scale:'escala',arch:'arquétipo',limit:'limite'};
+const ALT={name:'nome alterado',desc:'efeito alterado',ptext:'efeito de pêndulo alterado',pend:'pêndulo alterado',arrows:'setas alteradas',art:'arte alterada'};
+const CHL={name:'nome',age:'idade',nick:'alcunha',arch:'arquétipo favorito',phrase:'frase marcante',fav:'carta favorita',lore:'lore',imgs:'imagens',deck:'deck',fmt:'formato do deck',sheet:'ficha'};
+const STN=['Proibida','Limitada','Semi-Limitada'];
+const csig=c=>{const o={};CF.forEach(k=>o[k]=c[k]==null?'':c[k]);o.arrows=(c.arrows||[]).join(',');o.art=(c.art||'')+'|'+(c.ax||0)+','+(c.ay||0)+','+(c.az||1);return o};
+const chsig=c=>{const d=S.decks[c.id]||{main:[],extra:[]};return{name:c.name||'',age:c.age||'',nick:c.nick||c.title||'',arch:c.arch||'',phrase:c.phrase||'',fav:c.fav||'',lore:c.lore||'',imgs:(c.imgs||[]).join(','),deck:[...d.main].sort().join(',')+'|'+[...d.extra].sort().join(','),fmt:d.fmt||'',sheet:(c.sheet||[]).map(r=>r.k+'='+r.v).join(';')}};
+function snapState(){const cards={},chars={},rev={};S.cards.forEach(c=>cards[c.id]=csig(c));S.chars.forEach(c=>chars[c.id]=chsig(c));
+ Object.entries((S.rev&&S.rev.items)||{}).forEach(([id,it])=>{const k=getCard(id)||it.c;rev[id]={lim:it.lim,n:k?k.name:id}});return{cards,chars,rev}}
+const lst=(a,max)=>{max=max||4;const x=a.length>max?[...a.slice(0,max),'mais '+(a.length-max)]:a;return x.length>1?x.slice(0,-1).join(', ')+' e '+x[x.length-1]:(x[0]||'')};
+const pl=(n,s1,p)=>n+' '+(n==1?s1:p);
+function diffState(){const B=S.base,N=[];if(!B)return N;const cur=snapState();
+ for(const id in cur.cards){const n=cur.cards[id],o=B.cards[id];if(!o){N.push({t:'new',x:(n.name||'(sem nome)')+(n.arch?' ('+n.arch+')':''),m:{k:'new',n:n.name||'(sem nome)',a:n.arch}});continue}
+  const ch=[],fk=[];for(const k of[...CF,'arrows','art']){if(String(o[k])===String(n[k]))continue;fk.push(k);ch.push(ALT[k]||`${CL[k]} ${o[k]===''?'—':o[k]} → ${n[k]===''?'—':n[k]}`)}
+  if(ch.length)N.push({t:'edit',x:`${n.name}: ${ch.join('; ')}`,m:{k:'edit',n:n.name,f:fk}})}
+ for(const id in B.cards)if(!cur.cards[id])N.push({t:'edit',x:`${B.cards[id].name}: carta removida`,m:{k:'delc',n:B.cards[id].name}});
+ const R=cur.rev;for(const id in R){const o=B.rev[id];if(!o)N.push({t:'ban',x:`${R[id].n} entrou na banlist Revenant (${STN[R[id].lim]})`,m:{k:'rev',a:'in',n:R[id].n}});else if(o.lim!=R[id].lim)N.push({t:'ban',x:`${R[id].n}: ${STN[o.lim]} → ${STN[R[id].lim]} na banlist Revenant`,m:{k:'rev',a:'chg',n:R[id].n,from:STN[o.lim],to:STN[R[id].lim]}})}
+ for(const id in B.rev)if(!R[id])N.push({t:'ban',x:`${B.rev[id].n} saiu da banlist Revenant`,m:{k:'rev',a:'out',n:B.rev[id].n}});
+ for(const id in cur.chars){const n=cur.chars[id],o=B.chars[id];if(!o){N.push({t:'char',x:`${n.name} foi adicionado`,m:{k:'char',a:'add',n:n.name,f:[]}});continue}const ch=Object.keys(CHL).filter(k=>o[k]!==n[k]).map(k=>CHL[k]);if(ch.length)N.push({t:'char',x:`${n.name} foi modificado (${ch.join(', ')})`,m:{k:'char',a:'mod',n:n.name,f:ch}})}
+ for(const id in B.chars)if(!cur.chars[id])N.push({t:'char',x:`${B.chars[id].name} foi removido`,m:{k:'char',a:'del',n:B.chars[id].name,f:[]}});
+ return[...N,...(S.pendBL||[]).map(p=>typeof p=='string'?{t:'ban',x:p}:p)]}
+const pendN=()=>DM&&S.base?diffState().length:0;
+function noteBL(f,d){const sn=S.blSnap=S.blSnap||{},old=sn[f],cur={};d.forEach(c=>{cur[c.id]={n:c.name,s:c.ban[f]}});
+ if(old){const out=[],P=(x,m)=>out.push({t:'ban',x,m:{k:'off',f,...m}});
+  for(const id in cur){if(!old[id])P(`Banlist ${f}: ${cur[id].n} entrou (${BANPT[cur[id].s]})`,{a:'in',n:cur[id].n});else if(old[id].s!=cur[id].s)P(`Banlist ${f}: ${cur[id].n} passou de ${BANPT[old[id].s]} para ${BANPT[cur[id].s]}`,{a:'chg',n:cur[id].n,from:BANPT[old[id].s],to:BANPT[cur[id].s]})}
+  for(const id in old)if(!cur[id])P(`Banlist ${f}: ${old[id].n} saiu da lista`,{a:'out',n:old[id].n});
+  if(out.length){S.pendBL=[...(S.pendBL||[]),...out];toast('A banlist '+f+' mudou: veja em Patch Notes.')}}
+ sn[f]=cur;save()}
+/* entendimento automático do que foi feito: texto sugerido ao mestre (serve de lembrete e de resumo do patch) */
+function autoSummary(N){const by=k=>N.filter(n=>n.m&&n.m.k==k).map(n=>n.m),out=[];
+ const nw=by('new');if(nw.length){const g={};nw.forEach(m=>{const a=m.a||'sem arquétipo';(g[a]=g[a]||[]).push(m.n)});out.push(`${nw.length==1?'Chegou 1 carta nova':'Chegaram '+nw.length+' cartas novas'}: ${lst(Object.entries(g).map(([a,l])=>`${a} (${lst(l,3)})`),4)}.`)}
+ const ed=by('edit');if(ed.length){const g={nums:[],text:[],art:[]};ed.forEach(m=>{if(m.f.some(k=>['atk','def','level','attr','race','frame','limit','scale','abil'].includes(k)))g.nums.push(m.n);if(m.f.some(k=>['desc','ptext','name','pend'].includes(k)))g.text.push(m.n);if(m.f.some(k=>['art','arrows','arch'].includes(k)))g.art.push(m.n)});
+  const p=[];if(g.nums.length)p.push('status/atributos de '+lst(g.nums,3));if(g.text.length)p.push('efeito/texto de '+lst(g.text,3));if(g.art.length)p.push('arte/setas/arquétipo de '+lst(g.art,3));
+  out.push(`${pl(ed.length,'carta ajustada','cartas ajustadas')}: ${p.join('; ')}.`)}
+ const dc=by('delc');if(dc.length)out.push(`${pl(dc.length,'carta removida','cartas removidas')}: ${lst(dc.map(m=>m.n),4)}.`);
+ const ban=(arr,label)=>{if(!arr.length)return;const a=arr.filter(m=>m.a=='in').map(m=>m.n),b=arr.filter(m=>m.a=='out').map(m=>m.n),c=arr.filter(m=>m.a=='chg').map(m=>`${m.n} (${m.from} → ${m.to})`),p=[];
+  if(a.length)p.push('entraram '+lst(a,3));if(b.length)p.push('saíram '+lst(b,3));if(c.length)p.push('mudaram de limite '+lst(c,3));out.push(`${label}: ${p.join('; ')}.`)};
+ ban(by('rev'),'Banlist Revenant');const off=by('off');['TCG','OCG'].forEach(f=>ban(off.filter(m=>m.f==f),'Banlist '+f));
+ const ch=by('char');if(ch.length){const a=ch.filter(m=>m.a=='add').map(m=>m.n),mo=ch.filter(m=>m.a=='mod').map(m=>`${m.n} (${m.f.join(', ')})`),d=ch.filter(m=>m.a=='del').map(m=>m.n),p=[];
+  if(a.length)p.push((a.length>1?'adicionados ':'adicionado ')+lst(a,3));if(mo.length)p.push((mo.length>1?'modificados ':'modificado ')+lst(mo,3));if(d.length)p.push((d.length>1?'removidos ':'removido ')+lst(d,3));out.push(`Personagens: ${p.join('; ')}.`)}
+ return out.join(' ')}
+function autoTitle(N){const k=new Set(N.filter(n=>n.m).map(n=>n.m.k)),t=[],nw=N.filter(n=>n.m&&n.m.k=='new');
+ if(nw.length){const a=[...new Set(nw.map(n=>n.m.a).filter(Boolean))];t.push(a.length?'Novidades de '+lst(a,2):'Novas cartas')}
+ if(k.has('rev')||k.has('off'))t.push('banlist');if(k.has('edit')||k.has('delc'))t.push('ajustes');if(k.has('char'))t.push('personagens');
+ const r=t.join(' + ');return r.charAt(0).toUpperCase()+r.slice(1)}
+function reminderHTML(){if(!DM)return'';if(!S.base)return'<div class="rem"><b>Lembrete automático</b><p>Ainda não há ponto de partida para comparar. Ao gerar o primeiro patch você escolhe como começar.</p></div>';
+ const N=diffState(),l=S.patches[0];if(!N.length)return`<div class="rem ok"><b>Lembrete automático</b><p>Nenhuma mudança desde o último patch${l?' (Patch '+esc(l.v)+')':''}.</p></div>`;
+ const t=autoTitle(N);return`<div class="rem"><b>Lembrete automático: ${pl(N.length,'mudança sem patch','mudanças sem patch')}</b><p>${esc(autoSummary(N))}</p>${t?`<p class="mu small">Sugestão de título: <i>${esc(t)}</i></p>`:''}</div>`}
+const fdate=d=>d?d.split('-').reverse().join('/'):'';
+const latestP=()=>S.patches[0]&&S.patches[0].id,hasNewP=()=>latestP()&&latestP()!==localStorage.getItem('ygo-seen');
+function patchHTML(p,open){const g={};p.notes.forEach(n=>(g[n.t]=g[n.t]||[]).push(n.x));const ks=Object.keys(PG).filter(k=>g[k]);
+ return`<details class="pn" ${open?'open':''}><summary><b>Patch ${esc(p.v)}</b>${p.title?`<span>${esc(p.title)}</span>`:''}<small>${fdate(p.date)}</small><span class="pcs">${ks.map(k=>`<span class="pc ${k}">${g[k].length} ${PG[k].toLowerCase()}</span>`).join('')}</span></summary>
+ ${p.sum?`<p class="ps">${esc(p.sum)}</p>`:''}<div class="pg">${ks.map(k=>`<section><h4>${PG[k]}</h4><ul>${g[k].map(x=>`<li>${esc(x)}</li>`).join('')}</ul></section>`).join('')}</div>
+ ${DM?`<div class="row"><button data-a="pedit" data-v="${p.id}">Editar</button><button class="dng" data-a="pdelp" data-v="${p.id}">Excluir</button></div>`:''}</details>`}
+function vPatch(){const n=DM?(S.base?diffState().length:-1):0;
+ return`<div class="top"><h2>Patch Notes</h2>${DM?`<div class="row"><button class="pri" data-a="pgen">Gerar patch das mudanças${n>0?' ('+n+')':''}</button><button data-a="pnew">Patch em branco</button></div>`:''}</div>
+ ${reminderHTML()}${S.patches.length?S.patches.map((p,i)=>patchHTML(p,i==0)).join(''):'<div class="empty">Nenhum patch publicado ainda.</div>'}`}
+function newPatch(gen){const l=S.patches[0],m=l&&/(\d+)\.(\d+)/.exec(l.v||''),notes=gen?diffState():[];
+ PE={id:null,gen,v:m?m[1]+'.'+(+m[2]+1):'1.0',date:new Date().toISOString().slice(0,10),title:gen?autoTitle(notes):'',sum:gen?autoSummary(notes):'',notes};patchModal()}
+const prowsHTML=()=>PE.notes.map((n,i)=>`<div class="prow"><select class="pt" data-i="${i}">${Object.entries(PT).map(([k,v])=>`<option value="${k}" ${k==n.t?'selected':''}>${v}</option>`).join('')}</select><input class="px" data-i="${i}" maxlength="200" value="${esc(n.x)}"><button data-a="pdel" data-v="${i}" aria-label="Remover linha">×</button></div>`).join('')||'<span class="mu">Sem linhas.</span>';
+function patchModal(){modal(`<div class="fm"><h2>${PE.id?'Editar patch':'Novo patch'}</h2>
+ <div class="g2"><label><span>Versão</span><input id="pe_v" maxlength="12" value="${esc(PE.v)}"></label><label><span>Data</span><input type="date" id="pe_d" value="${esc(PE.date)}"></label></div>
+ <label><span>Título (opcional)</span><input id="pe_t" maxlength="80" value="${esc(PE.title)}"></label>
+ <label><span>Resumo automático (sugestão do site; edite à vontade)</span><textarea id="pe_s" rows="3">${esc(PE.sum||'')}</textarea></label>
+ <div id="prows" class="xl">${prowsHTML()}</div>
+ <div class="row"><button data-a="padd">+ Adicionar linha</button><button data-a="psug">Sugerir resumo de novo</button><button class="pri" data-a="psave">Salvar patch</button><button data-a="pcancel">Cancelar</button></div></div>`)}
+const readPE=()=>{PE.v=$('#pe_v').value.trim();PE.date=$('#pe_d').value;PE.title=$('#pe_t').value.trim();PE.sum=$('#pe_s').value.trim()};
+function removeCards(ids){ids=new Set(ids);S.cards=S.cards.filter(c=>!ids.has(c.id));
+ Object.entries(S.decks).forEach(([k,d])=>{const m=d.main.length+d.extra.length;d.main=d.main.filter(x=>!ids.has(x));d.extra=d.extra.filter(x=>!ids.has(x));if(d.main.length+d.extra.length!=m)(S.mod=S.mod||{})[k]=1});
+ if(S.rev&&S.rev.items)ids.forEach(id=>delete S.rev.items[id]);S.chars.forEach(c=>{if(ids.has(c.favId)){c.favId='';c.fav=''}})}
+
+/* ---------- ações ---------- */
+const ACT={
+ menu:()=>{const h=$('header'),open=h.classList.toggle('menuopen'),b=$('#menutoggle');b?.setAttribute('aria-expanded',String(open));b?.setAttribute('aria-label',open?'Fechar menu':'Abrir menu')},
+ closemenu:()=>{const h=$('header');h.classList.remove('menuopen');$('#menutoggle')?.setAttribute('aria-expanded','false');$('#menutoggle')?.setAttribute('aria-label','Abrir menu')},
+ nav:v=>{if(v=='make'&&!DM)return toast('Apenas o mestre pode criar cartas.');ACT.closemenu();if(v=='decks'&&view!='decks')deckMode='list';view=v;dr=false;closeProfile();render()},
+ decklist:()=>{deckMode='list';dr=false;view='decks';render()},
+ mkdeck:deckPickModal,
+ gomy:()=>{const m=getMyChar();if(!m)return;const c=S.chars.find(x=>x.id==m.id);if(!c)return toast('Seu personagem não foi encontrado.');S.sel=c.id;view='decks';deckMode='edit';dr=false;closeProfile();render()},
+ unlock:v=>{const[id,after]=String(v||'').split('|');unlockModal(id,after)},
+ dounlock:async v=>{const[id,after]=String(v||'').split('|'),c=S.chars.find(x=>x.id==id),pw=($('#upw')?.value||''),saveMy=!!$('#umy')?.checked;
+  if(!c)return;if(!(await checkPw(c,pw)))return toast('Senha incorreta.');
+  UNL.add(accessKey(c));saveUnl();if(saveMy)setMyChar(c,true);ACT.close();toast('Acesso liberado: '+c.name);
+  if(after=='deck'){S.sel=c.id;view='decks';deckMode='edit';closeProfile();render()}
+  else if(after=='expdeck'){exportDeck(c.id)}
+  else if(after=='sheet'){render();openProfile(c.id)}
+  else render()},
+ setMy:v=>{const c=S.chars.find(x=>x.id==v);if(!c||!isUnlocked(c))return;setMyChar(c,true);toast(c.name+' salvo como Meu personagem.');const openId=$('#pov .fc.big')&&c.id;render();if(openId)openProfile(openId)},
+ clrMy:()=>{setMyChar(null,false);toast('Meu personagem removido.');render()},
+ expdeck:v=>exportDeck(v),
+ expdeckpick:exportDeckModal,
+ impdeck:v=>{if(!v)return importDeckModal();const c=S.chars.find(x=>x.id==v);if(!c)return;if(!isUnlocked(c))return unlockModal(v,'deck');impDeckTarget=v;$('#impdeckf').click()},
+ dosearch:()=>{clearTimeout(sTm);search(false)},
+ clrhist:()=>{HIST=[];saveHist();drawRes();toast('Histórico limpo.')},
+ allcus:()=>{lib.showAllCus=!lib.showAllCus;drawRes()},
+ drawer:()=>{const c=cur();if(!c||!isUnlocked(c))return unlockModal(c&&c.id,'deck');if(!dr&&!DF())return fmtModal('open');dr=!dr;render()},
+ setfmt:v=>{const ch=cur();if(!ch||!isUnlocked(ch))return;deckOf(ch.id).fmt=v;(S.mod=S.mod||{})[ch.id]=1;save();ACT.close();const p=pendAct;pendAct=null;if(p=='open')dr=true;render();if(p&&p!='open')addCard(p)},
+ save:()=>doSave().then(()=>toast('Salvo às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}))).catch(()=>toast('Não foi possível salvar.')),
+ blf:v=>{blf=v;BL_OPEN[0]=BL_OPEN[1]=BL_OPEN[2]=false;render()},
+ blv:v=>{blv=v;render()},
+ shadd:v=>{if(!DM)return;const c=S.chars.find(x=>x.id==v)||cur();if(!c)return;(c.sheet=c.sheet||[]).push({k:'',v:''});save();const el=$('#shr-'+c.id);if(el)el.innerHTML=sheetFieldsHTML(c,true)},
+ shdel:v=>{if(!DM)return;const[id,i]=String(v).split('|'),c=S.chars.find(x=>x.id==id)||cur();if(!c||!c.sheet)return;c.sheet.splice(+i,1);save();const el=$('#shr-'+c.id);if(el)el.innerHTML=sheetFieldsHTML(c,true)},
+ pgen:()=>{if(!DM)return;if(!S.base){if(confirm('Ainda não há um ponto de partida para comparar.\n\nOK: listar todo o conteúdo atual como novidade.\nCancelar: apenas marcar o estado atual como ponto de partida (o primeiro patch listará só o que mudar depois).')){S.base={cards:{},chars:{},rev:{}}}else{S.base=snapState();save();render();return toast('Ponto de partida salvo.')}}
+  if(!diffState().length)return toast('Nenhuma mudança desde o último patch.');newPatch(true)},
+ pnew:()=>{if(DM)newPatch(false)},
+ psug:()=>{readPE();PE.sum=autoSummary(PE.notes);if(!PE.title)PE.title=autoTitle(PE.notes);$('#pe_s').value=PE.sum;$('#pe_t').value=PE.title},
+ pedit:v=>{if(!DM)return;PE=JSON.parse(JSON.stringify(S.patches.find(p=>p.id==v)));patchModal()},
+ pdelp:v=>{if(DM&&confirm('Excluir este patch?')){S.patches=S.patches.filter(p=>p.id!=v);save();render()}},
+ padd:()=>{readPE();PE.notes.push({t:'misc',x:''});$('#prows').innerHTML=prowsHTML()},
+ pdel:v=>{readPE();PE.notes.splice(+v,1);$('#prows').innerHTML=prowsHTML()},
+ pcancel:()=>{PE=null;ACT.close()},
+ psave:()=>{if(!DM||!PE)return;readPE();PE.notes=PE.notes.filter(n=>n.x.trim()).map(({t,x})=>({t,x}));if(!PE.notes.length)return toast('Adicione pelo menos uma linha.');if(!PE.v)return toast('Informe a versão.');
+  const gen=PE.gen;delete PE.gen;if(PE.id){S.patches[S.patches.findIndex(p=>p.id==PE.id)]=PE}else{PE.id=uid('pt');S.patches.unshift(PE);localStorage.setItem('ygo-seen',PE.id)}
+  if(gen){S.base=snapState();S.pendBL=[]}PE=null;save();ACT.close();render();toast('Patch salvo. Use Dados > Baixar dados para publicar.')},
+ selmode:()=>{if(!DM)return;lib.selMode=!lib.selMode;SELC.clear();render()},
+ selall:()=>{if(!DM)return;S.cards.filter(matchF).forEach(c=>SELC.add(c.id));drawRes();const n=$('#seln');if(n)n.textContent=SELC.size},
+ delsel:()=>{if(!DM)return;if(!SELC.size)return toast('Nenhuma carta selecionada.');const n=SELC.size;if(!confirm('Excluir '+n+' carta(s) e removê-las dos decks?'))return;removeCards([...SELC]);SELC.clear();lib.selMode=false;save();render();toast(n+' carta(s) excluída(s).')},
+ retryban:()=>{delete BL[bltab()];loadBan()},
+ setlim:v=>{const[id,n]=v.split('|'),c=getCard(id);if(!c||!DM)return;S.rev=S.rev&&typeof S.rev=='object'?S.rev:{items:{}};S.rev.items=S.rev.items&&typeof S.rev.items=='object'?S.rev.items:{};if(+n>=3)delete S.rev.items[id];else S.rev.items[id]={lim:+n,c:slim(c)};save();revRefresh()},
+ expdb:async()=>{toast('Preparando a base de cartas…');try{const db=await loadDB(),rec=await kv.get('DB').catch(()=>null);
+  const ok=await saveFile(new Blob([JSON.stringify({ver:(rec&&rec.ver)||'',cards:db})],{type:'application/json'}),'cartas.json','Base de cartas JSON','.json','application/json');
+  if(ok)toast('cartas.json salvo.')}catch(e){toast('Falha: '+e.message)}},
+ dm:()=>{try{sessionStorage.setItem('ygo-mode-return',view)}catch{}localStorage.setItem('ygo-dm',DM?'0':'1');location.reload()},
+ sel:v=>{const c=S.chars.find(x=>x.id==v);S.sel=v;dr=false;save();render();if(c&&!isUnlocked(c))unlockModal(v,'deck')},
+ gal:v=>{const[id,op]=v.split('|'),c=S.chars.find(x=>x.id==id);if(!c||!(c.imgs||[]).length)return;const n=c.imgs.length,i=op[0]=='='?+op.slice(1):((c.i||0)+ +op+n)%n;c.i=i;save();
+  $$('.gal[data-c="'+id+'"]').forEach(g=>{const im=g.querySelector('img.port');if(im)im.src=imgUrl(c.imgs[i]);g.querySelectorAll('.dots i').forEach((d,j)=>d.classList.toggle('on',j==i))});
+  $$('.ths[data-c="'+id+'"] img').forEach((t,j)=>t.classList.toggle('on',j==i))},
+ flip:v=>openProfile(v),pclose:closeProfile,
+ pflip:()=>{const f=$('#pov .fc');if(f)f.classList.toggle('open')},
+ ack:()=>{const c=cur();if(!c||!isUnlocked(c))return;const d=deckOf(c.id);d.snapFmt=d.fmt;d.snap={};[...new Set([...d.main,...d.extra])].forEach(id=>{const k=getCard(id);if(k)d.snap[id]={lim:banLimF(k,d.fmt),desc:k.desc||''}});(S.mod=S.mod||{})[c.id]=1;save();drawDeck();toast('Deck marcado como revisado.')},
+ fixdeck:()=>{const c=cur();if(!c||!isUnlocked(c))return;const d=deckOf(c.id),{ill}=deckIssues(c);for(const{k,n,lim}of ill){let rm=n-lim;for(const z of['main','extra'])for(let i=d[z].length-1;i>=0&&rm>0;i--)if(d[z][i]==k.id){d[z].splice(i,1);rm--}}(S.mod=S.mod||{})[c.id]=1;save();drawDeck();toast('Cópias em excesso removidas.')},
+ card:(v,b)=>{if(b&&selOn()){const t=b.closest('.tile');SELC.has(v)?SELC.delete(v):SELC.add(v);t.classList.toggle('on');t.querySelector('.ck').classList.toggle('on');$('#seln').textContent=SELC.size;return}if(HOVER&&b&&b.closest('.drawer')){addCard(v);b.classList.add('pulse');setTimeout(()=>b.classList.remove('pulse'),260);return}showCard(v)},
+ close:()=>$('#modal').classList.remove('on'),
+ add:v=>{addCard(v);if($('#modal').classList.contains('on')&&!pendAct)ACT.close()},
+ rm:v=>rmCard(v),
+ clear:()=>{const c=cur();if(!c||!isUnlocked(c))return;if(confirm('Limpar o deck inteiro?')){const f=deckOf(c.id).fmt;S.decks[c.id]={main:[],extra:[],fmt:f};(S.mod=S.mod||{})[c.id]=1;save();render()}},
+ src:v=>{lib.src=v;lib.showAllCus=false;render();($('#q')||{focus(){}}).focus()},
+ clrf:()=>{lib.q='';lib.e='';lib.t='';lib.f=dflt();lib.list=[];lib.more=false;lib.msg='';lib.showAllCus=false;render()},
+ more:()=>search(true),
+ newch:()=>{editChar()},
+ edch:v=>{if(!DM&&!P.chars.some(c=>c.id==v))return toast('Você só pode editar os personagens que criou neste navegador.');closeProfile();editChar(v)},
+ opendeck:v=>{const c=S.chars.find(x=>x.id==v);if(!c)return;closeProfile();ACT.close();if(!isUnlocked(c))return unlockModal(v,'deck');S.sel=v;save();view='decks';deckMode='edit';dr=false;render()},
+ rmimg:v=>{ed.imgs.splice(+v,1);thumbs()},
+ favpick:v=>{const c=SUG[+v];if(!c)return;ed.fav=c.name;ed.favId=c.id;if(!c.custom)S.cache[c.id]=c;$('#cfav').value=c.name;$('#favs').innerHTML='';favPrev()},
+ favclr:()=>{ed.fav='';ed.favId='';$('#cfav').value='';favPrev()},
+ savech:async()=>{const v=i=>$('#'+i).value.trim();Object.assign(ed,{name:v('cn'),age:v('cg'),nick:v('ct'),arch:v('ca'),phrase:v('cp'),lore:$('#cl').value});delete ed.title;delete ed.favImg;
+  const fav=v('cfav');if(fav!==ed.fav){ed.fav=fav;ed.favId=''}if(!ed.name)return toast('Dê um nome ao personagem.');
+  const isNew=!ed.id||!S.chars.some(c=>c.id==ed.id),npw=($('#cpw')?.value||'').trim();if(DM&&!ed.pwHash&&!npw)return toast('Defina uma senha para este personagem fixo.');
+  if(isNew&&!ed.id)ed.id=DM?uid('p'):uid('player');if(DM){try{if(npw)ed.pwHash=await hashPw(ed.id,npw)}catch(e){return toast('Não foi possível validar a senha. Tente novamente.')}if(!ed.pwHash)return toast('Defina uma senha para este personagem fixo.');delete ed.local}else{ed.local=true;delete ed.pwHash}
+  if(DM){if(isNew)S.chars.push(ed);else S.chars[S.chars.findIndex(c=>c.id==ed.id)]=ed}else{const i=P.chars.findIndex(c=>c.id==ed.id);if(isNew){P.chars.push(ed);S.chars.push(ed);S.decks[ed.id]={main:[],extra:[]};S.sel=ed.id}else if(i>=0){P.chars[i]=ed;const j=S.chars.findIndex(c=>c.id==ed.id);if(j>=0)S.chars[j]=ed}}
+  if(DM)S.sel=S.sel||ed.id;try{await doSave()}catch(e){return toast('Não foi possível salvar neste navegador. A ficha continua aberta; tente novamente.')}ACT.close();render();lookupFav(ed.id)},
+ delch:v=>{const c=S.chars.find(x=>x.id==v);if(!c||(!DM&&!c.local))return toast('Você só pode excluir os personagens que criou neste navegador.');if(confirm('Excluir personagem e deck?')){if(DM)S.chars=S.chars.filter(x=>x.id!=v);else{P.chars=P.chars.filter(x=>x.id!=v);S.chars=S.chars.filter(x=>x.id!=v);delete P.decks[v]}delete S.decks[v];delete S.mod?.[v];if(S.sel==v)S.sel=null;save();ACT.close();render()}},
+ savecard:async()=>{if(!DM)return toast('Apenas o mestre pode criar ou editar cartas.');const d=draft;if(!d.name.trim())return toast('Name is required.');if(!d.frame)return toast('Choose a Card Type and a Category.');
+  const copy={...d,arrows:[...(d.arrows||[])]};
+  if(!d.id){d.id=uid('c');copy.id=d.id;S.cards.push(copy)}else{const i=S.cards.findIndex(c=>c.id==d.id);i<0?S.cards.push(copy):S.cards[i]=copy}
+  save();toast('Card saved to the library.');
+  if(FSA){const h=await getDir(false);if(h)writeCard(h,d).then(()=>toast('Saved and backed up to your folder.'),()=>{})}},
+ edcard:v=>{if(!DM)return toast('Apenas o mestre pode editar cartas.');draft=cardToDraft(S.cards.find(c=>c.id==v));ACT.close();view='make';render()},
+ delcard:v=>{if(!DM)return toast('Apenas o mestre pode excluir cartas.');if(confirm('Excluir esta carta e removê-la dos decks?')){removeCards([v]);save();ACT.close();render()}},
+ newcard:()=>{if(!DM)return;draft=blank();render()},
+ artreset:()=>{draft.ax=0;draft.ay=0;draft.az=1;preview()},
+ copytxt:()=>{const d=draft,mon=!ST.includes(d.frame);const t=[d.name,'['+tl(d)+']',mon&&d.frame?`Attribute: ${d.attr} | ${d.frame=='link'?'Link':d.frame=='xyz'?'Rank':'Level'} ${d.level} | ATK/${v_(d.atk)}${d.frame=='link'?'':' DEF/'+v_(d.def)}`:'',d.desc].filter(Boolean).join('\n');navigator.clipboard.writeText(t).then(()=>toast('Text copied.'),()=>toast('Could not copy.'))},
+ dlcard:()=>renderCard({...draft},1,'png',false).then(async u=>{await saveFile(dataBlob(u),safeName(draft.name||'card')+'.png','Imagem PNG','.png','image/png')}),
+ expcards:expModal,impcards:()=>{if(!DM)return toast('Apenas o mestre pode importar cartas.');impModal()},
+ xdir:async()=>{if(!selCards().length)return toast('Select at least one card.');try{await exportTo(await pickDir())}catch(e){if(e.name!='AbortError')toast('Export failed: '+e.message)}},
+ xsame:async()=>{const h=await getDir(true);if(!h)return toast('No saved folder yet. Use "Choose folder & export" first.');try{await exportTo(h)}catch(e){toast('Export failed: '+e.message)}},
+ xfile:async()=>{const l=selCards();if(!l.length)return toast('Select at least one card.');const cards=[];for(const c of l)cards.push((await cardOut(c)).card);
+  const ok=await saveFile(new Blob([JSON.stringify({app:'yugioh-revenant',v:1,cards})],{type:'application/json'}),'revenant-cards.json','Cartas JSON','.json','application/json');
+  if(ok){ACT.close();toast(l.length+' card(s) downloaded.')}},
+ idir:async()=>{if(!DM)return;try{await importTexts(await readDir(await pickDir()))}catch(e){if(e.name!='AbortError')toast('Import failed: '+e.message)}},
+ isame:async()=>{if(!DM)return;const h=await getDir(true);if(!h)return toast('No saved folder yet.');try{await importTexts(await readDir(h))}catch(e){toast('Import failed: '+e.message)}},
+ exp:async()=>{toast('Gerando miniaturas e imagens…');const chars=[];for(const c of(DM?S.chars:P.chars)){const{pub,...x}=c;x.imgs=await Promise.all((c.imgs||[]).map(inl));chars.push(x)}
+  const cards=[];for(const c of(DM?S.cards:[])){const{pub,thumb,...x}=c;x.art=await inl(c.art);x.thumb=await renderCard(c,TS).catch(()=>'');cards.push(x)}
+  const decks=DM?S.decks:persistPlayer().decks;const payload={app:'yugioh-revenant',scope:DM?'master':'player',ver:Date.now(),chars,cards,decks,cache:DM?S.cache:{},rev:DM?S.rev:{items:{}},patches:DM?S.patches:[],base:DM?S.base:undefined,blSnap:DM?S.blSnap:undefined,pendBL:DM?S.pendBL:undefined,revInit:DM?S.revInit:undefined,mod:{}};
+  const ok=await saveFile(new Blob([JSON.stringify(payload)],{type:'application/json'}),'dados.json','Dados JSON','.json','application/json');
+  if(ok){const pn=pendN();toast(pn?'dados.json salvo. Atenção: '+pl(pn,'mudança','mudanças')+' ainda sem patch (aba Patch Notes).':'dados.json salvo.')}},
+ resetLocal:async()=>{if(DM)return;if(!confirm('Apagar os personagens e decks criados neste navegador e esquecer os acessos liberados?'))return;for(const c of P.chars)for(const ref of [...(c.imgs||[]),c.favImg].filter(r=>r&&!isUrl(r))){const u=IM.get(ref);if(u)URL.revokeObjectURL(u);IM.delete(ref);await kv.del('img:'+ref).catch(()=>{})}P={chars:[],decks:{},sel:null};UNL.clear();sessionStorage.removeItem('ygo-unl');localStorage.removeItem('ygo-mychar');await kv.del('P').catch(()=>{});location.reload()},
+ imp:()=>$('#impf').click()
+};
+document.addEventListener('click',e=>{const mm=$('.more');if(mm&&mm.open&&!e.target.closest('.more'))mm.open=false;
+ $$('.ms[open]').forEach(m=>{if(!e.target.closest('.ms'))m.open=false});
+ if(e.target.id=='modal')return ACT.close();const b=e.target.closest('[data-a]');if(b){if(b.closest('.more')&&mm)mm.open=false;ACT[b.dataset.a]?.(b.dataset.v,b)}});
+document.addEventListener('input',e=>{const t=e.target,id=t.id;
+ if(t.closest('#cf'))readForm();
+ else if(id=='cg'){t.value=t.value.replace(/\D/g,'')}
+ else if(id=='cfav'){ed.fav=t.value;ed.favId='';favSuggest(t.value);favPrev()}
+ else if(t.classList.contains('px')){PE.notes[+t.dataset.i].x=t.value}
+ else if(t.classList.contains('sk')||t.classList.contains('sv')){if(!DM)return;const c=S.chars.find(x=>x.id==t.dataset.c)||cur(),r=c&&(c.sheet||[])[+t.dataset.i];if(r){r[t.classList.contains('sk')?'k':'v']=t.value;save()}}
+ else if(id=='bq'){blq=t.value;const r=$('#banres');if(r){r.innerHTML=banHTML();hydrate();fitSoon()}}
+ else if(id in FI||Object.values(FF).includes(id)){readFilters();lib.src=='cus'?drawRes():searchSoon()}});
+document.addEventListener('toggle',e=>{const el=e.target;
+ if(el.classList&&el.classList.contains('flt')){lib.fo=el.open;return}
+ if(el.classList&&el.classList.contains('bgroup')){
+  const n=+el.dataset.g,body=el.querySelector('.bg-body'),sm=el.querySelector('summary small'),f=bltab();
+  BL_OPEN[n]=el.open;
+  if(el.open){body.innerHTML=banGroupBody(f,n);hydrate();fitSoon()}
+  else{body.innerHTML=''}
+  if(sm){const q=blq.toLowerCase(),cnt=banList(f).filter(y=>y.lim==n&&(!q||y.c.name.toLowerCase().includes(q))).length;sm.textContent=`${cnt} ${cnt==1?'carta':'cartas'} · ${el.open?'clique para fechar':'clique para carregar'}`}}
+},true);
+document.addEventListener('mouseover',e=>{const t=e.target.closest('[data-a=card]'),p=$('#hp');if(!t||!p||t.dataset.v==hov)return;const c=getCard(t.dataset.v);if(!c)return;hov=t.dataset.v;p.innerHTML=hpHTML(c);hydrate()});
+document.addEventListener('contextmenu',e=>{const fc=e.target.closest('.fc.big');if(fc){e.preventDefault();fc.classList.toggle('open');return}const t=e.target.closest('[data-a=card]');if(!t||view!='decks')return;
+ if(t.closest('.drawer')){e.preventDefault();addCard(t.dataset.v)}else if(t.closest('#deckp')){e.preventDefault();rmCard(t.dataset.v,1)}});
+document.addEventListener('keydown',e=>{
+ if(e.key=='Enter'&&e.target.id=='upw'){e.preventDefault();$('#mbody [data-a=dounlock]')?.click();return}
+ if(e.key=='Enter'&&(e.target.id=='q'||e.target.id=='qe')){e.preventDefault();clearTimeout(sTm);search(false)}
+ if(e.key=='Escape'){ACT.close();closeProfile();ACT.closemenu()}});
+let tx=0;document.addEventListener('touchstart',e=>{if(e.target.closest('.gal'))tx=e.touches[0].clientX},{passive:true});
+document.addEventListener('touchend',e=>{const g=e.target.closest('.gal');if(!g||!tx)return;const dx=e.changedTouches[0].clientX-tx;tx=0;if(Math.abs(dx)>45)ACT.gal(g.dataset.c+'|'+(dx<0?1:-1))},{passive:true});
+const pts=new Map();let pz=null;
+document.addEventListener('pointerdown',e=>{const p=e.target.closest('#pv');if(!p||!draft.art)return;pts.set(e.pointerId,[e.clientX,e.clientY]);try{p.setPointerCapture(e.pointerId)}catch(x){}e.preventDefault();
+ if(pts.size==2){pd=null;const[a,b]=[...pts.values()];pz={d:Math.hypot(a[0]-b[0],a[1]-b[1])||1,az:draft.az||1};return}
+ pd={x:e.pointerId,px:e.clientX,py:e.clientY,ax:draft.ax||0,ay:draft.ay||0,d:null};artDims(draft.art).then(d=>{if(pd)pd.d=d})});
+document.addEventListener('pointermove',e=>{if(pts.has(e.pointerId))pts.set(e.pointerId,[e.clientX,e.clientY]);
+ if(pz&&pts.size==2){const[a,b]=[...pts.values()];draft.az=Math.max(1,Math.min(3,pz.az*(Math.hypot(a[0]-b[0],a[1]-b[1])/pz.d)));preview();return}
+ if(!pd||!pd.d)return;const p=$('#pv'),w=p.getBoundingClientRect().width*(draft.pend?.8644:.7561);moveArt((e.clientX-pd.px)/w,(e.clientY-pd.py)/w)});
+const endDrag=e=>{pts.delete(e.pointerId);if(pts.size<2)pz=null;if(pd&&!pts.size){pd=null;preview()}};document.addEventListener('pointerup',endDrag);document.addEventListener('pointercancel',endDrag);
+document.addEventListener('wheel',e=>{if(!e.target.closest('#pv')||!draft.art)return;e.preventDefault();draft.az=Math.max(1,Math.min(3,(draft.az||1)+(e.deltaY<0?.1:-.1)));preview()},{passive:false});
+document.addEventListener('change',async e=>{const t=e.target;
+ if(t.id=='f_art'&&t.files[0]){draft.art=await putImg(t.files[0],1600,.9);draft.ax=0;draft.ay=0;draft.az=1;visFix();preview()}
+ else if(t.classList.contains('pt')){PE.notes[+t.dataset.i].t=t.value}
+ else if(t.id=='cfile'){for(const f of t.files)ed.imgs.push(await putImg(f,900,.82));thumbs();t.value=''}
+ else if(t.id=='xall'){$$('.xc').forEach(x=>x.checked=t.checked)}
+ else if(t.id=='impc'){await importTexts(await Promise.all([...t.files].map(f=>f.text())));t.value=''}
+ else if(t.id=='dfmt'){const ch=cur();if(ch&&isUnlocked(ch)&&t.value){deckOf(ch.id).fmt=t.value;(S.mod=S.mod||{})[ch.id]=1;save();render()}}
+ else if(t.id=='impdeckf'&&t.files[0]){await importDeckText(impDeckTarget,await t.files[0].text());impDeckTarget=null;t.value=''}
+ else if(t.id=='impf'&&t.files[0]){try{const j=JSON.parse(await t.files[0].text());
+  if(DM){await adopt(j,true);S={chars:[],cards:[],decks:{},cache:{},sel:null,rev:{items:{}},patches:[],...j};S.cards.forEach(migCard);await loadRefs();save();render();toast('Dados do mestre importados.')}
+  else{if(j.scope!='player')return toast('Esse arquivo não contém os seus dados pessoais.');await adopt(j,true);const remote=S.chars.filter(c=>c.pub),oldPids=new Set(Object.keys(P.decks||{})),baseDecks={...S.decks};for(const id of oldPids)delete baseDecks[id];P={chars:(Array.isArray(j.chars)?j.chars:[]).map(c=>({...c,local:true,pub:undefined})),decks:j.decks||{},sel:P.sel};const unique=new Map(remote.map(c=>[c.id,c]));for(const c of P.chars)if(!unique.has(c.id))unique.set(c.id,c);S.chars=[...unique.values()];S.decks={...baseDecks,...P.decks};S.mod=Object.fromEntries(Object.keys(P.decks).map(id=>[id,1]));if(j.cache)Object.assign(S.cache,j.cache);save();render();toast('Seus personagens e decks locais foram importados.')}}catch(x){toast('Arquivo inválido.')}t.value=''}});
+
+addEventListener('hashchange',()=>{SHOWDM=DM||location.hash=='#mestre';render()});
+function render(){
+ if(view=='make'&&!DM)view='decks';
+ $$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v==view));
+ $$('.dmonly').forEach(b=>b.style.display=DM?'':'none');
+ document.body.classList.toggle('dro',dr&&view=='decks'&&deckMode=='edit');
+ $('#app').classList.toggle('wide',view=='make');
+ $('#app').innerHTML=({decks:vDecks,lib:vLib,ban:vBan,patch:vPatch,sheet:vSheet,make:vMake})[view]();
+ $('#archl').innerHTML=archs().map(a=>`<option value="${esc(a)}">`).join('');
+ Array.from(document.querySelectorAll('.dmo')).forEach(b=>b.style.display=((b.id=='dmb'||b.dataset.a=='expdb')?SHOWDM:DM)?'':'none');$$('.pvo').forEach(b=>b.style.display=DM?'none':'');
+ hov=null;const hp=$('#hp');if(hp)hp.innerHTML='';
+ if(view=='patch'&&latestP())localStorage.setItem('ygo-seen',latestP());
+ $('nav [data-v=patch]').classList.toggle('nw',(DM?pendN()>0:!!hasNewP())&&view!='patch');
+ $('#app').dataset.view=view;if(view=='make')syncForm();if(view=='ban')loadBan();
+ if(revEdit()&&!S.revInit&&!Object.keys((S.rev&&S.rev.items)||{}).length){S.revInit=true;save()}
+ if(view=='sheet'||view=='decks')S.chars.forEach(c=>{if(c.fav&&!c.favId&&!favOf(c)&&!LK.has(c.id)){LK.add(c.id);lookupFav(c.id)}});
+ if(view=='decks'&&deckMode=='edit'&&cur()&&isUnlocked(cur()))refreshDeck(cur());
+ $('#dmb').textContent=DM?'Modo mestre: ligado':'Modo mestre';hydrate();watch();fitSoon()}
+const hh=()=>document.documentElement.style.setProperty('--hh',document.querySelector('header').offsetHeight+'px');hh();addEventListener('resize',()=>{hh();fitSum();fitChars()});
+function clearRuntimeCaches(){done.clear();pend.clear();ADU.clear();IMGC.clear();for(const k in THUMBS)delete THUMBS[k];for(const k in ARTD)delete ARTD[k];BL={};DBM=null;DBP=null;revokePubImgs()}
+async function applyRemoteData(j,rawLen){
+ const ver=String(j.ver||(rawLen+':'+(j.chars||[]).length+':'+(j.cards||[]).length+':'+((j.patches&&j.patches[0]&&j.patches[0].id)||'')));
+ const prevVer=localStorage.getItem('ygo-dver');
+ if(prevVer!==ver){
+  clearRuntimeCaches();
+  await kv.del('DB').catch(()=>{});
+  localStorage.setItem('ygo-dver',ver)}
+ await adopt(j,false);(j.cards||[]).forEach(migCard);
+ const mk=a=>(a||[]).map(x=>({...x,pub:1}));
+ const unique=new Map();for(const c of mk(j.chars)){delete c.local;if(!unique.has(c.id))unique.set(c.id,c)}for(const c of P.chars)if(!unique.has(c.id))unique.set(c.id,c);
+ S.chars=[...unique.values()];
+ S.cards=mk(j.cards);
+ const nextDecks={...(j.decks||{}),...P.decks};
+ for(const id in S.mod)if(S.decks[id])nextDecks[id]=S.decks[id];
+ S.decks=nextDecks;
+ /* preserva apenas cache oficial usado em decks modificados localmente pelo usuário */
+ const keepCache={};
+ for(const id in S.mod){const d=S.decks[id];if(d)[...(d.main||[]),...(d.extra||[])].forEach(cid=>{if(S.cache[cid])keepCache[cid]=S.cache[cid]})}
+ S.cache={...keepCache,...(j.cache||{})};
+ S.rev=j.rev||{items:{}};
+ S.patches=j.patches||[];
+ if(!cur()&&S.chars[0])S.sel=S.chars[0].id;
+ await doSave().catch(()=>{});render();if(hasNewP())toast('Novo patch: '+S.patches[0].v)}
+(async()=>{
+ if(DM){try{const v=await kv.get('S');if(v)Object.assign(S,v)}catch(e){}}else{try{const v=await kv.get('P');if(v)P={chars:[],decks:{},sel:null,...v}}catch(e){};S.chars=[...P.chars];S.decks={...P.decks};S.cards=[];S.rev={items:{}};S.patches=[];S.mod={}}
+ S.rev=S.rev&&typeof S.rev=='object'?S.rev:{items:{}};S.rev.items=S.rev.items&&typeof S.rev.items=='object'?S.rev.items:{};S.patches=Array.isArray(S.patches)?S.patches:[];S.chars=Array.isArray(S.chars)?S.chars:[];S.cards=Array.isArray(S.cards)?S.cards:[];S.decks=S.decks&&typeof S.decks=='object'?S.decks:{};S.cache=S.cache&&typeof S.cache=='object'?S.cache:{};S.cards.forEach(migCard);
+ try{if(DM)await internLocal();await loadRefs()}catch(e){}
+ if(!DM&&P.sel&&S.chars.some(c=>c.id==P.sel))S.sel=P.sel;if(!S.sel&&S.chars[0])S.sel=S.chars[0].id;
+ render();hh();
+ if(DM)setTimeout(()=>['TCG','OCG'].forEach(f=>fetchBL(f).catch(()=>{})),1500);
+ /* Conteúdo do mestre: sempre busca a versão mais recente (sem cache) e limpa dados antigos quando a versão muda. */
+ if(!DM)fetch('dados.json?v='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():null).then(async txt=>{if(!txt)return;
+  await applyRemoteData(JSON.parse(txt),txt.length)}).catch(()=>{});
+})();
