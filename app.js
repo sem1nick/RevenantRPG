@@ -4,7 +4,7 @@ let P={chars:[],decks:{},sel:null};
 let S={chars:[],cards:[],decks:{},cache:{},sel:null,rev:{items:{}},patches:[]},view='decks',deckMode='list',ed=null,dr=false,hov=null,blf=null,blq='',blv='list',pendAct=null,impDeckTarget=null;
 if(['decks','lib','ban','patch','sheet','make'].includes(MODE_RETURN_VIEW))view=MODE_RETURN_VIEW;
 const HOVER=matchMedia('(hover:hover)').matches,DM=localStorage.getItem('ygo-dm')=='1';
-let SHOWDM=DM||location.hash=='#mestre';
+let SHOWDM=DM;
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2800)}
 const uid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
 
@@ -332,7 +332,7 @@ const selOn=()=>DM&&lib.selMode&&lib.src=='cus'&&view=='lib';
 const selBar=()=>DM&&lib.src=='cus'&&view=='lib'?`<div class="bar"><button data-a="selmode">${lib.selMode?'Cancelar seleção':'Selecionar para excluir'}</button>${lib.selMode?`<button data-a="selall">Marcar todas</button><button class="dng" data-a="delsel">Excluir (<b id="seln">${SELC.size}</b>)</button>`:''}</div>`:'';
 const limBtns=c=>{const r=REVI(c.id),cu=r?r.lim:3;return`<div class="lim">${[0,1,2,3].map(n=>`<button class="${n==cu?'on':''}" data-a="setlim" data-v="${c.id}|${n}" aria-label="Limite ${n}">${n}</button>`).join('')}</div>`};
 const tile=(c,f)=>{f=f||VF();const x=banStF(c,f),n=banLimF(c,f);
- return`<div class="tile${selOn()&&SELC.has(c.id)?' on':''}">${cimg(c)}${x?`<span class="bl bl${n}" title="${BANPT[x]}">${n}</span>`:''}${view=='decks'?`<button class="add" data-a="add" data-v="${c.id}" aria-label="Adicionar ${esc(c.name)} ao deck">+</button>`:''}<div class="nm">${esc(c.name)}</div>${revEdit()?limBtns(c):''}${selOn()?`<span class="ck ${SELC.has(c.id)?'on':''}">✓</span>`:''}</div>`};
+ return`<div class="tile${selOn()&&SELC.has(c.id)?' on':''}">${cimg(c)}${x?`<span class="bl bl${n}" title="${BANPT[x]}" aria-label="${BANPT[x]}">${n===0?'&#9940;':n}</span>`:''}${view=='decks'?`<button class="add" data-a="add" data-v="${c.id}" aria-label="Adicionar ${esc(c.name)} ao deck">+</button>`:''}<div class="nm">${esc(c.name)}</div>${revEdit()?limBtns(c):''}${selOn()?`<span class="ck ${SELC.has(c.id)?'on':''}">✓</span>`:''}</div>`};
 const hasQuery=()=>!!(lib.q.length>=2||advF());
 function histHTML(srcFilter){
  const h=getHistCards().filter(c=>srcFilter=='cus'?c.custom:srcFilter=='off'?!c.custom:true).slice(0,15);
@@ -735,6 +735,7 @@ document.addEventListener('mouseover',e=>{const t=e.target.closest('[data-a=card
 document.addEventListener('contextmenu',e=>{const fc=e.target.closest('.fc.big');if(fc){e.preventDefault();fc.classList.toggle('open');return}const t=e.target.closest('[data-a=card]');if(!t||view!='decks')return;
  if(t.closest('.drawer')){e.preventDefault();addCard(t.dataset.v)}else if(t.closest('#deckp')){e.preventDefault();rmCard(t.dataset.v,1)}});
 document.addEventListener('keydown',e=>{
+ if(e.ctrlKey&&e.altKey&&e.shiftKey&&e.code=='KeyM'&&!/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)){e.preventDefault();localStorage.setItem('ygo-dm',DM?'0':'1');location.reload();return}
  if(e.key=='Enter'&&e.target.id=='upw'){e.preventDefault();$('#mbody [data-a=dounlock]')?.click();return}
  if(e.key=='Enter'&&(e.target.id=='q'||e.target.id=='qe')){e.preventDefault();clearTimeout(sTm);search(false)}
  if(e.key=='Escape'){ACT.close();closeProfile();ACT.closemenu()}});
@@ -761,7 +762,7 @@ document.addEventListener('change',async e=>{const t=e.target;
   if(DM){await adopt(j,true);S={chars:[],cards:[],decks:{},cache:{},sel:null,rev:{items:{}},patches:[],...j};S.cards.forEach(migCard);await loadRefs();save();render();toast('Dados do mestre importados.')}
   else{if(j.scope!='player')return toast('Esse arquivo não contém os seus dados pessoais.');await adopt(j,true);const remote=S.chars.filter(c=>c.pub),oldPids=new Set(Object.keys(P.decks||{})),baseDecks={...S.decks};for(const id of oldPids)delete baseDecks[id];P={chars:(Array.isArray(j.chars)?j.chars:[]).map(c=>({...c,local:true,pub:undefined})),decks:j.decks||{},sel:P.sel};const unique=new Map(remote.map(c=>[c.id,c]));for(const c of P.chars)if(!unique.has(c.id))unique.set(c.id,c);S.chars=[...unique.values()];S.decks={...baseDecks,...P.decks};S.mod=Object.fromEntries(Object.keys(P.decks).map(id=>[id,1]));if(j.cache)Object.assign(S.cache,j.cache);save();render();toast('Seus personagens e decks locais foram importados.')}}catch(x){toast('Arquivo inválido.')}t.value=''}});
 
-addEventListener('hashchange',()=>{SHOWDM=DM||location.hash=='#mestre';render()});
+addEventListener('hashchange',()=>{SHOWDM=DM;render()});
 function render(){
  if(view=='make'&&!DM)view='decks';
  $$('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v==view));

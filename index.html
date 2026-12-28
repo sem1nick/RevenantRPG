@@ -11,7 +11,7 @@
 <link rel="icon" type="image/svg+xml" href="icon.svg"><link rel="icon" type="image/png" sizes="32x32" href="icon-32.png"><link rel="apple-touch-icon" href="icon-180.png"><link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Cinzel:wght@600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=rev-20261227-5">
+<link rel="stylesheet" href="styles.css?v=rev-20261227-6">
 </head>
 <body>
 <header>
@@ -26,7 +26,7 @@
     <button class="dmonly" data-a="nav" data-v="make" style="display:none">Criar carta</button>
   </nav>
   <div class="row"><button class="pri" data-a="save">Salvar</button>
-   <details class="more"><summary>Dados</summary><div class="mm"><button data-a="exp">Baixar dados</button><button data-a="imp">Importar dados</button><button class="pvo dng" data-a="resetLocal" style="display:none">Apagar dados de teste deste navegador</button><button class="dmo" data-a="expdb">Baixar cartas.json</button><button class="dmo" data-a="dm" id="dmb">Modo mestre</button></div></details>
+   <details class="more"><summary>Dados</summary><div class="mm"><button data-a="exp">Baixar dados</button><button data-a="imp">Importar dados</button><button class="pvo dng" data-a="resetLocal" style="display:none">Apagar dados de teste deste navegador</button><button class="dmo" data-a="expdb">Baixar cartas.json</button><button class="dmo" data-a="dm" id="dmb" style="display:none">Modo mestre</button></div></details>
    <input type="file" id="impf" accept=".json" hidden><input type="file" id="impdeckf" accept=".json,application/json" hidden></div>
 </header>
 <div class="menubackdrop" data-a="closemenu" aria-hidden="true"></div>
@@ -36,6 +36,6 @@
 <div id="pov"></div><datalist id="archl"></datalist>
 
 <script src="ygo-card.js"></script>
-<script src="app.js?v=rev-20261227-5"></script>
+<script src="app.js?v=rev-20261227-6"></script>
 </body>
 </html>
