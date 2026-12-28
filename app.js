@@ -2,7 +2,7 @@ const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],esc
 const MODE_RETURN_VIEW=(()=>{try{const v=sessionStorage.getItem('ygo-mode-return');sessionStorage.removeItem('ygo-mode-return');return v}catch{return''}})();
 let P={chars:[],decks:{},sel:null};
 let S={chars:[],cards:[],decks:{},cache:{},sel:null,rev:{items:{}},patches:[]},view='decks',deckMode='list',ed=null,dr=false,hov=null,blf=null,blq='',blv='list',pendAct=null,impDeckTarget=null;
-if(['decks','lib','ban','patch','sheet','make'].includes(MODE_RETURN_VIEW))view=MODE_RETURN_VIEW;
+if(['decks','lib','ban','patch','sheet','ficha','make'].includes(MODE_RETURN_VIEW))view=MODE_RETURN_VIEW;
 const HOVER=matchMedia('(hover:hover)').matches,DM=localStorage.getItem('ygo-dm')=='1';
 let SHOWDM=DM;
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('on'),2800)}
@@ -41,7 +41,7 @@ let HIST=(()=>{try{const a=JSON.parse(localStorage.getItem('ygo-hist')||'[]');re
 const saveHist=()=>{try{localStorage.setItem('ygo-hist',JSON.stringify(HIST.slice(0,15)))}catch(e){}};
 const histCard=h=>h.custom?getCard(h.id):(getCard(h.id)||h);
 function pushHist(c){if(!c||!c.id)return;
- const entry=c.custom?{id:String(c.id),custom:true,name:c.name}:{id:String(c.id),name:c.name,type:c.type,frame:c.frame,desc:c.desc,atk:c.atk,def:c.def,level:c.level,attr:c.attr,race:c.race,tline:c.tline,arch:c.arch,ban:c.ban,img:c.img||'https://images.ygoprodeck.com/images/cards_small/'+c.id+'.jpg',big:c.big||'https://images.ygoprodeck.com/images/cards/'+c.id+'.jpg'};
+ const entry=c.custom?{id:String(c.id),custom:true,name:c.name,rarity:c.rarity||''}:{id:String(c.id),name:c.name,type:c.type,frame:c.frame,desc:c.desc,atk:c.atk,def:c.def,level:c.level,attr:c.attr,race:c.race,tline:c.tline,arch:c.arch,rarity:c.rarity||'',ban:c.ban,img:c.img||'https://images.ygoprodeck.com/images/cards_small/'+c.id+'.jpg',big:c.big||'https://images.ygoprodeck.com/images/cards/'+c.id+'.jpg'};
  HIST=[entry,...HIST.filter(x=>String(x.id)!==String(entry.id))].slice(0,15);saveHist()}
 const getHistCards=()=>HIST.map(histCard).filter(Boolean).slice(0,15);
 
@@ -277,6 +277,23 @@ const thHTML=c=>{const can=isUnlocked(c);return`<article class="fc th sheet-card
 function vSheet(){const my=getMyChar(),myC=my&&S.chars.find(x=>x.id==my.id);
  return`<div class="top"><h2>Personagem</h2><div class="row">${myC?`<button data-a="flip" data-v="${myC.id}">Meu personagem (${esc(myC.name)})</button>`:''}<button class="pri" data-a="newch">Novo personagem</button></div></div>
  ${S.chars.length?`<div class="fcg sheet-grid" id="fcg">${S.chars.map(thHTML).join('')}</div>`:'<div class="empty">Nenhum personagem criado ou publicado ainda.</div>'}`}
+const FICHA_CONTEXTS=[{id:'mente',label:'Mente'},{id:'vigor',label:'Vigor'},{id:'emocao',label:'Emoção'}];
+const FICHA_SKILLS=[['investigacao','Investigação'],['percepcao','Percepção'],['ciencias','Ciências'],['medicina','Medicina'],['tecnologia','Tecnologia'],['historia','História'],['botanica','Botânica'],['linguistica','Linguística'],['estrategia','Estratégia'],['criptografia','Criptografia'],['ocultismo','Ocultismo'],['logica','Lógica'],['sobrevivencia','Sobrevivência'],['religiao','Religião'],['atletismo','Atletismo'],['briga','Briga'],['armas','Armas'],['pontaria','Pontaria'],['reflexos','Reflexos'],['acrobacia','Acrobacia'],['furtividade','Furtividade'],['resistencia','Resistência'],['mecanica','Mecânica'],['conducao','Condução'],['natacao','Natação'],['escalada','Escalada'],['arrombamento','Arrombamento'],['pilotagem','Pilotagem'],['intuicao','Intuição'],['empatia','Empatia'],['persuasao','Persuasão'],['enganacao','Enganação'],['intimidacao','Intimidação'],['atuacao','Atuação'],['lideranca','Liderança'],['barganha','Barganha'],['seducao','Sedução'],['vontade','Vontade'],['ritualismo','Ritualismo'],['sensibilidade','Sensibilidade'],['adestramento','Adestramento'],['crime','Crime']].map(([id,name])=>({id,name}));
+const CONTEXT_DICE=[4,6,8,10,12,12,14,16,18,20],SKILL_DICE=[6,12,18,24,30];
+const newGameSheet=()=>({stats:{mente:1,vigor:1,emocao:1},skills:Object.fromEntries(FICHA_SKILLS.map(s=>[s.id,0])),notes:'',abilities:[]});
+function gameSheetOf(c){const d=c&&c.gameSheet||{},base=newGameSheet();return{stats:{...base.stats,...(d.stats||{})},skills:{...base.skills,...(d.skills||{})},notes:d.notes||'',abilities:Array.isArray(d.abilities)?d.abilities:[]}}
+function diceForContext(n){return'd'+CONTEXT_DICE[Math.min(10,Math.max(1,+n||1))-1]}
+function diceForSkill(n){return'd'+SKILL_DICE[Math.min(5,Math.max(1,+n||1))-1]}
+function fichaInfo(){const c=cur()||S.chars[0];if(!c)return;const d=gameSheetOf(c),trained=FICHA_SKILLS.filter(s=>(+d.skills[s.id]||0)>0);modal(`<div class="bh"><h2>Simulador de rolagem — ${esc(c.name)}</h2><button class="x" data-a="close" aria-label="Fechar">×</button></div><div class="ficha-roll-controls"><label><span>Contexto</span><select id="frollctx">${FICHA_CONTEXTS.map(x=>`<option value="${x.id}">${x.label} · ${diceForContext(d.stats[x.id])}</option>`).join('')}</select></label><label><span>Perícia</span><select id="frollskill"><option value="">Somente contexto</option>${trained.map(s=>`<option value="${s.id}">${s.name} · nível ${d.skills[s.id]} · ${diceForSkill(d.skills[s.id])}</option>`).join('')}</select></label><label><span>Bônus</span><input id="frollbonus" type="number" value="0" step="1"></label><button class="pri" data-a="ficharoll">Rolar teste</button></div><div id="frollresult" class="ficha-roll-result" aria-live="polite"><span class="mu">Escolha os dados e clique em “Rolar teste”.</span></div><h3>Dados disponíveis</h3><div class="ficha-dice-list">${FICHA_CONTEXTS.map(x=>`<div><b>${x.label}</b><span>Valor ${+d.stats[x.id]||1} · ${diceForContext(d.stats[x.id])}</span></div>`).join('')}</div>${trained.length?`<div class="ficha-dice-list">${trained.map(s=>`<div><b>${s.name} · nível ${d.skills[s.id]}</b><span>${diceForSkill(s)}</span></div>`).join('')}</div>`:'<p class="mu">Nenhuma perícia treinada (nível 0).</p>'}`)}
+function fichaRoll(){const c=cur()||S.chars[0],d=gameSheetOf(c),ctx=FICHA_CONTEXTS.find(x=>x.id==$('#frollctx')?.value)||FICHA_CONTEXTS[0],sid=$('#frollskill')?.value||'',skill=FICHA_SKILLS.find(x=>x.id==sid),ctxSides=CONTEXT_DICE[Math.min(10,Math.max(1,+d.stats[ctx.id]||1))-1],level=skill?(+d.skills[skill.id]||0):0,skillSides=level?SKILL_DICE[Math.min(5,Math.max(1,level))-1]:0,ctxRoll=1+Math.floor(Math.random()*ctxSides),skillRoll=skillSides?1+Math.floor(Math.random()*skillSides):0,bonus=Number($('#frollbonus')?.value)||0,total=ctxRoll+skillRoll+bonus,result=$('#frollresult');if(!result)return;result.innerHTML=`<div class="ficha-roll-die"><small>${ctx.label} · d${ctxSides}</small><b>${ctxRoll}</b></div>${skillSides?`<span class="ficha-roll-plus">+</span><div class="ficha-roll-die skill"><small>${skill.name} · d${skillSides}</small><b>${skillRoll}</b></div>`:`<span class="mu">Sem perícia</span>`}<span class="ficha-roll-bonus">${bonus>=0?'+':''}${bonus}</span><span class="ficha-roll-eq">=</span><strong class="ficha-roll-total">${total}</strong>`}
+function vFicha(){
+ if(!S.chars.length)return`<div class="empty"><h2>Ficha de personagem</h2><p>Crie um personagem para começar a ficha.</p><button class="pri" data-a="newch">Criar personagem</button></div>`;
+ const c=cur()||S.chars[0],open=isUnlocked(c),editable=DM||!!c.local,d=gameSheetOf(c),img=c.imgs&&c.imgs.length?imgUrl(c.imgs[Math.min(c.i||0,c.imgs.length-1)]):'',trained=FICHA_SKILLS.filter(s=>(+d.skills[s.id]||0)>0),available=FICHA_SKILLS.filter(s=>(+d.skills[s.id]||0)<=0);
+ return`<div class="top ficha-head"><div><h2>Ficha de personagem</h2>${!DM?`<p class="mu">${c.local?'Ficha editável neste navegador':'Ficha definida pelo mestre'}</p>`:''}</div><div class="row"><label class="ficha-select"><span>Personagem</span><select id="fichachar">${S.chars.map(x=>`<option value="${esc(x.id)}" ${x.id==c.id?'selected':''}>${esc(x.name)}${!isUnlocked(x)?' 🔒':''}</option>`).join('')}</select></label><button data-a="save">Salvar ficha</button></div></div>
+ ${!open?`<div class="lkbox"><b>Ficha protegida por senha</b><p>Digite a senha de ${esc(c.name)} para ver os atributos e as perícias.</p><button class="pri" data-a="unlock" data-v="${esc(c.id)}|ficha">Digitar senha</button></div>`:`<div class="ficha-layout"><aside class="ficha-person"><div class="ficha-portrait">${img?`<img src="${esc(img)}" alt="Retrato de ${esc(c.name)}">`:`<span>${esc((c.name||'?')[0])}</span>`}</div><div class="ficha-name"><h2>${esc(c.name)}</h2><button class="ficha-info" data-a="fichainfo" aria-label="Abrir simulador de rolagem" title="Simulador de rolagem"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.4 9a2.7 2.7 0 1 1 4.5 2c-1.3 1.1-1.9 1.5-1.9 3.2M12 17.4v.2"/></svg></button></div>${c.nick?`<p class="mu">${esc(c.nick)}</p>`:''}<div class="ficha-values"><h3>Valores e dados</h3>${FICHA_CONTEXTS.map(g=>`<div><span>${g.label}</span><b>${+d.stats[g.id]||1} <small>(${diceForContext(d.stats[g.id])})</small></b></div>`).join('')}</div></aside>
+ <section class="ficha-main"><section class="ficha-stats"><h3>Status</h3><div class="stat-triangle"><svg viewBox="0 0 600 340" preserveAspectRatio="none" aria-hidden="true"><path d="M300 34 L92 286 L508 286 Z"/></svg>${FICHA_CONTEXTS.map(g=>`<label class="stat-node stat-${g.id}"><span>${g.label}</span>${editable?`<input type="number" min="1" max="10" value="${+d.stats[g.id]||1}" data-fstat="${g.id}" aria-label="Status ${g.label}">`:`<b>${+d.stats[g.id]||1}</b>`}<small>Contexto ${diceForContext(d.stats[g.id])}</small></label>`).join('')}</div><p class="mu small">Cada status pode variar de 1 a 10.</p></section>
+ <section class="ficha-skills"><div class="ficha-skill-title"><h3>Perícias treinadas <small>${trained.length}</small></h3>${editable&&available.length?`<div class="ficha-skill-add"><select id="fichaskilladd" aria-label="Escolher perícia"><option value="">Adicionar perícia…</option>${available.map(s=>`<option value="${s.id}">${s.name}</option>`).join('')}</select><button data-a="faddskill">Adicionar</button></div>`:''}</div>${trained.length?`<div class="ficha-skill-list">${trained.map(s=>{const lvl=+d.skills[s.id]||0;return`<div class="skill-chip"><b>${s.name}</b>${editable?`<select data-fskill="${s.id}" aria-label="Nível de ${s.name}">${[0,1,2,3,4,5].map(n=>`<option value="${n}" ${n==lvl?'selected':''}>Nível ${n}</option>`).join('')}</select>`:`<span>Nível ${lvl}</span>`}<small>${diceForSkill(lvl)}</small></div>`}).join('')}</div>`:'<p class="mu">Nenhuma perícia treinada. Todas começam no nível 0.</p>'}</section>
+ <section class="ficha-notes"><h3>Anotações</h3><textarea id="fichanotes" rows="4" ${editable?'':'readonly'} placeholder="Anotações gerais do personagem...">${esc(d.notes)}</textarea><div class="ficha-abilities"><div class="ficha-ability-head"><h4>Habilidades únicas</h4>${editable?`<button data-a="faddability">Adicionar habilidade</button>`:''}</div>${d.abilities.length?d.abilities.map((a,i)=>editable?`<div class="ability-row"><input data-fability="${i}" value="${esc(a)}" placeholder="Nome ou descrição da habilidade"><button class="dng" data-a="fdelability" data-v="${i}" aria-label="Remover habilidade">×</button></div>`:`<p class="ability-view">${esc(a)||'—'}</p>`).join(''):'<p class="mu">Nenhuma habilidade adicionada.</p>'}</div></section></section></div>`}`}
 function fitChars(){const g=$('#fcg');if(!g)return;const n=g.children.length,W=g.clientWidth||360,H=Math.max(260,innerHeight-(g.getBoundingClientRect().top||150)-14),gap=12;
  for(let w=240;w>=92;w-=4){const cols=Math.max(1,Math.floor((W+gap)/(w+gap)));if(Math.ceil(n/cols)*(w*1.467+gap)-gap<=H){g.style.setProperty('--cw',w+'px');return}}
  g.style.setProperty('--cw','92px')}
@@ -284,7 +301,7 @@ function openProfile(id){const c=S.chars.find(x=>x.id==id),p=$('#pov');if(!c||!p
  requestAnimationFrame(()=>requestAnimationFrame(()=>{const f=p.querySelector('.fc');f&&f.classList.add('open')}))}
 function closeProfile(){const p=$('#pov');if(p){p.classList.remove('on');p.innerHTML=''}}
 function editChar(id){if(!DM&&id&&!P.chars.some(c=>c.id==id))return toast('Você só pode editar os personagens que criou neste navegador.');
- ed=id?JSON.parse(JSON.stringify(S.chars.find(c=>c.id==id))):{id:null,name:'',age:'',nick:'',arch:'',phrase:'',fav:'',favId:'',lore:'',imgs:[],i:0,sheet:[],pwHash:''};
+ ed=id?JSON.parse(JSON.stringify(S.chars.find(c=>c.id==id))):{id:null,name:'',age:'',nick:'',arch:'',phrase:'',fav:'',favId:'',lore:'',imgs:[],i:0,sheet:[],gameSheet:newGameSheet(),pwHash:''};
  ed.imgs=ed.imgs||[];if(!ed.nick&&ed.title)ed.nick=ed.title;
  modal(`<div class="bh"><h2>${id?'Editar':'Novo'} personagem</h2><button type="button" class="x" data-a="close" aria-label="Fechar criação de personagem">×</button></div><div class="fm" style="margin-top:12px">
   <div class="g2"><label><span>Nome</span><input id="cn" maxlength="60" value="${esc(ed.name)}"></label><label><span>Idade</span><input id="cg" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="3" value="${esc(ed.age)}"></label></div>
@@ -318,6 +335,7 @@ function readFilters(){if(!$('#q'))return;
  for(const[k,id]of Object.entries(FI)){const el=$('#'+id);if(el)lib[k]=el.value.trim()}
  for(const[k,id]of Object.entries(FF)){const el=$('#'+id);if(!el)continue;let v=el.value.trim();if(/^[lad](min|max)$/.test(k)){v=v.replace(/\D/g,'').slice(0,k[0]=='l'?2:5);if(el.value!==v)el.value=v}lib.f[k]=v}}
 function matchF(c){const f=lib.f,mon=!ST.includes(c.frame);
+ if(/\bskill(?:\s+card)?\b/i.test(c.type||'')||c.frame=='skill')return false;
  if(lib.q&&!(c.name||'').toLowerCase().includes(lib.q.toLowerCase()))return false;
  if(lib.e){const d=((c.desc||'')+' '+(c.ptext||'')).toLowerCase();if(!lib.e.toLowerCase().split(/\s+/).filter(Boolean).every(w=>d.includes(w)))return false}
  if(lib.t&&c.frame!==lib.t)return false;
@@ -332,7 +350,7 @@ const selOn=()=>DM&&lib.selMode&&lib.src=='cus'&&view=='lib';
 const selBar=()=>DM&&lib.src=='cus'&&view=='lib'?`<div class="bar"><button data-a="selmode">${lib.selMode?'Cancelar seleção':'Selecionar para excluir'}</button>${lib.selMode?`<button data-a="selall">Marcar todas</button><button class="dng" data-a="delsel">Excluir (<b id="seln">${SELC.size}</b>)</button>`:''}</div>`:'';
 const limBtns=c=>{const r=REVI(c.id),cu=r?r.lim:3;return`<div class="lim">${[0,1,2,3].map(n=>`<button class="${n==cu?'on':''}" data-a="setlim" data-v="${c.id}|${n}" aria-label="Limite ${n}">${n}</button>`).join('')}</div>`};
 const tile=(c,f)=>{f=f||VF();const x=banStF(c,f),n=banLimF(c,f);
- return`<div class="tile${selOn()&&SELC.has(c.id)?' on':''}">${cimg(c)}${x?`<span class="bl bl${n}" title="${BANPT[x]}" aria-label="${BANPT[x]}">${n===0?'&#9940;':n}</span>`:''}${view=='decks'?`<button class="add" data-a="add" data-v="${c.id}" aria-label="Adicionar ${esc(c.name)} ao deck">+</button>`:''}<div class="nm">${esc(c.name)}</div>${revEdit()?limBtns(c):''}${selOn()?`<span class="ck ${SELC.has(c.id)?'on':''}">✓</span>`:''}</div>`};
+ return`<div class="tile${selOn()&&SELC.has(c.id)?' on':''}">${cimg(c)}${c.custom&&c.rarity?`<span class="rare-tag" title="Raridade ${esc(rarityLabel(c.rarity))}">${esc(c.rarity)}</span>`:''}${x?`<span class="bl bl${n}" title="${BANPT[x]}" aria-label="${BANPT[x]}">${n===0?'&#9940;':n}</span>`:''}${view=='decks'?`<button class="add" data-a="add" data-v="${c.id}" aria-label="Adicionar ${esc(c.name)} ao deck">+</button>`:''}<div class="nm">${esc(c.name)}</div>${revEdit()?limBtns(c):''}${selOn()?`<span class="ck ${SELC.has(c.id)?'on':''}">✓</span>`:''}</div>`};
 const hasQuery=()=>!!(lib.q.length>=2||advF());
 function histHTML(srcFilter){
  const h=getHistCards().filter(c=>srcFilter=='cus'?c.custom:srcFilter=='off'?!c.custom:true).slice(0,15);
@@ -352,7 +370,7 @@ function watch(){if(io){io.disconnect();io=null}}
 const drawRes=()=>{const r=$('#res');if(r){r.innerHTML=resHTML();hydrate()}};
 const fopt=(l,cur)=>l.map(([v,t])=>`<option value="${esc(v)}" ${v==cur?'selected':''}>${t}</option>`).join('');
 const numF=(id,v,l)=>`<label class="fl"><span>${l}</span><input id="${id}" inputmode="numeric" autocomplete="off" value="${esc(v)}"></label>`;
-const libBar=()=>{const f=lib.f,adv=advF();return`<div class="bar"><div class="seg"><button class="${lib.src=='off'?'on':''}" data-a="src" data-v="off">Cartas oficiais</button><button class="${lib.src=='cus'?'on':''}" data-a="src" data-v="cus">Minhas cartas (${S.cards.length})</button></div></div>
+const libBar=()=>{const f=lib.f,adv=advF();return`<div class="bar"><div class="seg"><button class="${lib.src=='off'?'on':''}" data-a="src" data-v="off">Cartas oficiais</button><button class="${lib.src=='cus'?'on':''}" data-a="src" data-v="cus">Cartas Revenant (${S.cards.length})</button></div></div>
  ${selBar()}<div class="bar"><label class="fl lb"><span>Nome da carta</span><input id="q" type="search" autocomplete="off" value="${esc(lib.q)}"></label><label class="fl lb"><span>Efeito</span><input id="qe" type="search" autocomplete="off" value="${esc(lib.e)}"></label><button class="pri" data-a="dosearch">Buscar</button></div>
  <details class="flt" ${adv||lib.fo?'open':''}><summary>Filtros${adv?' (ativos)':''}</summary><div class="fg">
   <label class="fl"><span>Tipo de carta</span><select id="t">${fopt(TYPES,lib.t)}</select></label>
@@ -365,7 +383,7 @@ const libBar=()=>{const f=lib.f,adv=advF();return`<div class="bar"><div class="s
   <div class="rg"><label class="fl"><span>Ordenar por</span><select id="fs">${fopt([['name','Nome'],['atk','ATK'],['def','DEF'],['level','Nível']],f.sort)}</select></label><label class="fl"><span>Ordem</span><select id="fd">${fopt([['asc','Crescente'],['desc','Decrescente']],f.dir)}</select></label></div>
   <button type="button" class="full" data-a="clrf">Limpar filtros</button></div></details>`};
 const pimg=c=>c.custom?`<img ${csrc(c,BS)?`src="${csrc(c,BS)}" `:''}data-cc="${c.id}" data-sc="${BS}" alt="">`:`<img src="${c.big||c.img}" alt="">`;
-const hpHTML=c=>{const mon=!ST.includes(c.frame);return`${pimg(c)}<h3>${esc(c.name)}</h3><p class="mu">[${esc(tl(c))}]${mon&&c.attr?'<br>Atributo: '+esc(c.attr):''}${mon?`<br>${c.frame=='link'?'Link':c.frame=='xyz'?'Rank':'Nível'} ${esc(c.level)}<br>ATK ${esc(v_(c.atk))}${c.frame=='link'?'':' / DEF '+esc(v_(c.def))}`:''}</p>${banNote(c)}<p class="dsc">${esc(c.desc)}</p>`};
+const hpHTML=c=>{const mon=!ST.includes(c.frame);return`${pimg(c)}<h3>${esc(c.name)}</h3><p class="mu">[${esc(tl(c))}]${c.custom&&c.rarity?'<br>Raridade: '+esc(rarityLabel(c.rarity)):''}${mon&&c.attr?'<br>Atributo: '+esc(c.attr):''}${mon?`<br>${c.frame=='link'?'Link':c.frame=='xyz'?'Rank':'Nível'} ${esc(c.level)}<br>ATK ${esc(v_(c.atk))}${c.frame=='link'?'':' / DEF '+esc(v_(c.def))}`:''}</p>${banNote(c)}<p class="dsc">${esc(c.desc)}</p>`};
 const vLib=()=>`<div class="libw"><div>${libBar()}<div id="res">${resHTML()}</div></div><aside id="hp" class="hp"></aside></div>`;
 const drawerHTML=c=>`<aside class="drawer"><div class="top"><h3>Adicionar ao deck de ${esc(c.name)} · ${FMTS[FMT()]}</h3><button data-a="drawer">Fechar</button></div>
  <div class="dbody"><div>${libBar()}<div id="res">${resHTML()}</div></div><aside id="hp" class="hp"></aside></div></aside>`;
@@ -434,22 +452,24 @@ async function loadBan(){const f=bltab(),el=()=>view=='ban'&&$('#banres');
 function vBan(){const f=bltab(),ed=revEdit(),n=Object.keys((S.rev&&S.rev.items)||{}).length;return`<div class="libw"><div><div class="top"><h2>Banlist</h2><div class="row"><div class="seg">${['TCG','OCG','REV'].map(k=>`<button class="${k==f?'on':''}" data-a="blf" data-v="${k}">${FMTS[k]}</button>`).join('')}</div><div class="seg"><button class="${blv=='list'?'on':''}" data-a="blv" data-v="list">Lista</button><button class="${blv=='sum'?'on':''}" data-a="blv" data-v="sum">Resumo</button></div></div></div>
  ${ed?`<h3>Adicionar ou ajustar cartas</h3>${libBar()}<div id="res">${resHTML()}</div><h3 style="margin-top:22px">Lista atual <small id="revn">${n} cartas</small></h3>`:''}
  <label class="fl bf"><span>Nome</span><input id="bq" type="search" value="${esc(blq)}"></label><div id="banres"></div></div><aside id="hp" class="hp"></aside></div>`}
-const slim=c=>c.custom?undefined:{id:c.id,name:c.name,type:c.type,frame:c.frame,desc:c.desc,atk:c.atk,def:c.def,level:c.level,attr:c.attr,race:c.race,tline:c.tline,arch:c.arch,ban:c.ban,img:c.img||'https://images.ygoprodeck.com/images/cards_small/'+c.id+'.jpg',big:c.big||'https://images.ygoprodeck.com/images/cards/'+c.id+'.jpg'};
+const slim=c=>c.custom?undefined:{id:c.id,name:c.name,type:c.type,frame:c.frame,desc:c.desc,atk:c.atk,def:c.def,level:c.level,attr:c.attr,race:c.race,tline:c.tline,arch:c.arch,rarity:c.rarity||'',ban:c.ban,img:c.img||'https://images.ygoprodeck.com/images/cards_small/'+c.id+'.jpg',big:c.big||'https://images.ygoprodeck.com/images/cards/'+c.id+'.jpg'};
 const revRefresh=()=>{drawRes();const b=$('#banres');if(b){b.innerHTML=banHTML('REV');hydrate()}const n=$('#revn');if(n)n.textContent=Object.keys(S.rev.items).length+' cartas'};
 
 /* ---------- detalhe da carta ---------- */
 function showCard(id){const c=getCard(id);if(!c)return;pushHist(c);const ch=cur(),mon=!ST.includes(c.frame),canDeck=ch&&isUnlocked(ch);
  const n=ch?[...deckOf(ch.id).main,...deckOf(ch.id).extra].filter(x=>x==id).length:0;
- modal(`<div class="cm"><div>${cimg(c,1)}</div><div><h2>${esc(c.name)}</h2><p class="mu">[${esc(tl(c))}]${mon&&c.attr?'<br>Atributo: '+esc(c.attr):''}${mon?`<br>${c.frame=='link'?'Link':c.frame=='xyz'?'Rank':'Nível'} ${esc(c.level)}<br>ATK ${esc(v_(c.atk))}${c.frame=='link'?'':' / DEF '+esc(v_(c.def))}`:''}${c.arch?'<br>Arquétipo: '+esc(c.arch):''}</p>
+ modal(`<div class="cm"><div>${cimg(c,1)}</div><div><h2>${esc(c.name)}</h2><p class="mu">[${esc(tl(c))}]${mon&&c.attr?'<br>Atributo: '+esc(c.attr):''}${mon?`<br>${c.frame=='link'?'Link':c.frame=='xyz'?'Rank':'Nível'} ${esc(c.level)}<br>ATK ${esc(v_(c.atk))}${c.frame=='link'?'':' / DEF '+esc(v_(c.def))}`:''}${c.arch?'<br>Arquétipo: '+esc(c.arch):''}${c.custom&&c.rarity?'<br>Raridade: '+esc(rarityLabel(c.rarity)):''}</p>
  ${banNote(c)}<p style="white-space:pre-wrap">${esc(c.desc)}</p>
  <div class="row">${canDeck&&view=='decks'?`<button class="pri" data-a="add" data-v="${id}">Adicionar ao deck de ${esc(ch.name)}</button>`:''}${canDeck&&n&&view=='decks'?`<button data-a="rm" data-v="${id}">Remover uma cópia (${n})</button>`:''}
  ${c.custom&&DM?`<button data-a="edcard" data-v="${id}">Editar carta</button><button class="dng" data-a="delcard" data-v="${id}">Excluir</button>`:''}<button data-a="close">Fechar</button></div></div></div>`)}
 function modal(h){$('#mbody').innerHTML=h;$('#modal').classList.add('on');hydrate()}
 
 /* ---------- criador de cartas (tudo em inglês, começa vazio) ---------- */
-const blank=()=>({custom:true,kind:'',cat:'',frame:'',fx:false,attr:'',race:'',abil:'',level:'',atk:'',def:'',name:'',arch:'',desc:'',art:'',ax:0,ay:0,az:1,arrows:[],pend:false,scale:'',ptext:'',limit:''});
+const blank=()=>({custom:true,kind:'',cat:'',frame:'',fx:false,attr:'',race:'',abil:'',level:'',atk:'',def:'',name:'',arch:'',desc:'',art:'',ax:0,ay:0,az:1,arrows:[],pend:false,scale:'',ptext:'',limit:'',rarity:''});
 let draft=blank();
 const opts=(l,cur)=>'<option value=""></option>'+l.map(x=>{const[v,t]=Array.isArray(x)?x:[x,x];return`<option value="${esc(v)}" ${v==cur&&cur!==''?'selected':''}>${esc(t)}</option>`}).join('');
+const RARITIES=[['N','N - Normal'],['R','R - Rara'],['SR','SR - Super Rara'],['UR','UR - Ultra Rara'],['SSR','SSR - Super Secret Rare'],['G','G - Inexistente']];
+const rarityLabel=v=>RARITIES.find(x=>x[0]==v)?.[1]||'';
 const kindOf=f=>f=='magia'?'Spell':f=='armadilha'?'Trap':f?'Monster':'';
 const cardToDraft=c=>{const d={...blank(),...c};d.kind=kindOf(c.frame);d.cat=!c.frame?'':ST.includes(c.frame)?c.race:c.frame;return d};
 const FXF=['fusao','sincro','xyz','link'];
@@ -465,7 +485,7 @@ function vMake(){const d=draft,ar=d.arrows||[],ab=(d.abil||'').split(' / ');retu
  <div class="rw" id="lpt"><label class="chk"><input type="checkbox" id="f_pend" ${d.pend?'checked':''}> Pendulum</label><label class="fl s" id="lsc"><span>Scale</span><input id="f_scale" class="sm" maxlength="2" inputmode="numeric" value="${esc(d.scale)}"></label></div>
  <label class="fl top" id="lpend"><span>Pend. Effect</span><textarea id="f_ptext" rows="3">${esc(d.ptext)}</textarea></label>
  <div id="larr" class="fl"><span>Link Markers</span><div class="arr">${[0,1,2,3,'c',4,5,6,7].map(i=>i=='c'?'<i></i>':`<label><input type="checkbox" class="ar" value="${i}" ${ar.includes(i)?'checked':''}></label>`).join('')}</div></div></div>
- <div class="rw"><label class="fl s"><span>Limit</span><select id="f_limit" class="sm">${opts([1,2,3],d.limit)}</select></label><label class="fl grow1"><span>Archetype</span><input id="f_arch" list="archl" maxlength="40" value="${esc(d.arch)}"></label></div>
+ <div class="rw"><label class="fl s"><span>Limit</span><select id="f_limit" class="sm">${opts([1,2,3],d.limit)}</select></label><label class="fl s"><span>Rarity</span><select id="f_rarity" class="sm">${opts(RARITIES,d.rarity)}</select></label><label class="fl grow1"><span>Archetype</span><input id="f_arch" list="archl" maxlength="40" value="${esc(d.arch)}"></label></div>
  <div class="rw art"><label class="btn">Browse Image<input type="file" id="f_art" accept="image/*" hidden></label><button type="button" data-a="artreset">Reset</button></div>
  <div class="row"><button class="pri" data-a="savecard">Save</button><button data-a="dlcard">Download PNG</button><button data-a="copytxt">Copy Text</button><button data-a="newcard">Clear Card</button></div>
  <div class="row"><button data-a="expcards">Export…</button><button data-a="impcards">Import…</button></div></form></div>`}
@@ -483,7 +503,7 @@ function readForm(){const v=i=>$('#'+i).value,d=draft,k=v('f_kind');
  if(k!=d.kind){d.kind=k;d.cat='';d.frame='';d.fx=false;d.race='';d.pend=false;return syncForm()}
  const prev=d.frame,pp=d.pend;d.cat=v('f_cat');
  if(k=='Monster'){d.frame=d.cat;d.race=v('f_race')}else if(k){d.frame=k=='Spell'?'magia':'armadilha';d.race=d.cat}else d.frame='';
- Object.assign(d,{name:v('f_name').slice(0,60),desc:v('f_desc'),abil:ABILS.filter(a=>$$('.ab:checked').some(x=>x.value==a)).join(' / '),attr:v('f_attr'),level:cleanNum('f_level',13),atk:cleanStat('f_atk'),def:cleanStat('f_def'),arch:v('f_arch').slice(0,40),limit:v('f_limit')?+v('f_limit'):'',scale:cleanNum('f_scale',13),ptext:v('f_ptext'),pend:$('#f_pend').checked,arrows:$$('.ar:checked').map(x=>+x.value)});
+ Object.assign(d,{name:v('f_name').slice(0,60),desc:v('f_desc'),abil:ABILS.filter(a=>$$('.ab:checked').some(x=>x.value==a)).join(' / '),attr:v('f_attr'),level:cleanNum('f_level',13),atk:cleanStat('f_atk'),def:cleanStat('f_def'),arch:v('f_arch').slice(0,40),limit:v('f_limit')?+v('f_limit'):'',rarity:v('f_rarity'),scale:cleanNum('f_scale',13),ptext:v('f_ptext'),pend:$('#f_pend').checked,arrows:$$('.ar:checked').map(x=>+x.value)});
  d.fx=d.frame=='ritual'||(FXF.includes(d.frame)&&/\n/.test(d.desc));
  if(d.frame=='link')d.level=String(d.arrows.length);
  $('#abs').textContent=d.abil.replace(/ \/ /g,', ')||'—';
@@ -535,10 +555,10 @@ const PT={new:'Nova carta',ban:'Banlist',edit:'Carta editada',char:'Personagem',
 const CF=['name','frame','race','attr','level','atk','def','abil','pend','scale','arch','limit','desc','ptext'];
 const CL={frame:'categoria',race:'tipo',attr:'atributo',level:'nível',atk:'ATK',def:'DEF',abil:'habilidade',scale:'escala',arch:'arquétipo',limit:'limite'};
 const ALT={name:'nome alterado',desc:'efeito alterado',ptext:'efeito de pêndulo alterado',pend:'pêndulo alterado',arrows:'setas alteradas',art:'arte alterada'};
-const CHL={name:'nome',age:'idade',nick:'alcunha',arch:'arquétipo favorito',phrase:'frase marcante',fav:'carta favorita',lore:'lore',imgs:'imagens',deck:'deck',fmt:'formato do deck',sheet:'ficha'};
+const CHL={name:'nome',age:'idade',nick:'alcunha',arch:'arquétipo favorito',phrase:'frase marcante',fav:'carta favorita',lore:'lore',imgs:'imagens',deck:'deck',fmt:'formato do deck',sheet:'ficha',gameSheet:'atributos e perícias'};
 const STN=['Proibida','Limitada','Semi-Limitada'];
 const csig=c=>{const o={};CF.forEach(k=>o[k]=c[k]==null?'':c[k]);o.arrows=(c.arrows||[]).join(',');o.art=(c.art||'')+'|'+(c.ax||0)+','+(c.ay||0)+','+(c.az||1);return o};
-const chsig=c=>{const d=S.decks[c.id]||{main:[],extra:[]};return{name:c.name||'',age:c.age||'',nick:c.nick||c.title||'',arch:c.arch||'',phrase:c.phrase||'',fav:c.fav||'',lore:c.lore||'',imgs:(c.imgs||[]).join(','),deck:[...d.main].sort().join(',')+'|'+[...d.extra].sort().join(','),fmt:d.fmt||'',sheet:(c.sheet||[]).map(r=>r.k+'='+r.v).join(';')}};
+const chsig=c=>{const d=S.decks[c.id]||{main:[],extra:[]};return{name:c.name||'',age:c.age||'',nick:c.nick||c.title||'',arch:c.arch||'',phrase:c.phrase||'',fav:c.fav||'',lore:c.lore||'',imgs:(c.imgs||[]).join(','),deck:[...d.main].sort().join(',')+'|'+[...d.extra].sort().join(','),fmt:d.fmt||'',sheet:(c.sheet||[]).map(r=>r.k+'='+r.v).join(';'),gameSheet:JSON.stringify(c.gameSheet||{})}};
 function snapState(){const cards={},chars={},rev={};S.cards.forEach(c=>cards[c.id]=csig(c));S.chars.forEach(c=>chars[c.id]=chsig(c));
  Object.entries((S.rev&&S.rev.items)||{}).forEach(([id,it])=>{const k=getCard(id)||it.c;rev[id]={lim:it.lim,n:k?k.name:id}});return{cards,chars,rev}}
 const lst=(a,max)=>{max=max||4;const x=a.length>max?[...a.slice(0,max),'mais '+(a.length-max)]:a;return x.length>1?x.slice(0,-1).join(', ')+' e '+x[x.length-1]:(x[0]||'')};
@@ -630,6 +650,11 @@ const ACT={
  drawer:()=>{const c=cur();if(!c||!isUnlocked(c))return unlockModal(c&&c.id,'deck');if(!dr&&!DF())return fmtModal('open');dr=!dr;render()},
  setfmt:v=>{const ch=cur();if(!ch||!isUnlocked(ch))return;deckOf(ch.id).fmt=v;(S.mod=S.mod||{})[ch.id]=1;save();ACT.close();const p=pendAct;pendAct=null;if(p=='open')dr=true;render();if(p&&p!='open')addCard(p)},
  save:()=>doSave().then(()=>toast('Salvo às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}))).catch(()=>toast('Não foi possível salvar.')),
+ fichainfo:()=>fichaInfo(),
+ ficharoll:()=>fichaRoll(),
+ faddskill:()=>{const c=cur(),id=$('#fichaskilladd')?.value;if(!c||(!DM&&!c.local))return;if(!id)return toast('Escolha uma perícia.');const d=gameSheetOf(c);d.skills[id]=1;c.gameSheet=d;save();render()},
+ faddability:()=>{const c=cur();if(!c||(!DM&&!c.local))return;const d=gameSheetOf(c);d.abilities.push('');c.gameSheet=d;save();render();document.querySelector('[data-fability="'+(d.abilities.length-1)+'"]')?.focus()},
+ fdelability:v=>{const c=cur();if(!c||(!DM&&!c.local))return;const d=gameSheetOf(c);d.abilities.splice(+v,1);c.gameSheet=d;save();render()},
  blf:v=>{blf=v;BL_OPEN[0]=BL_OPEN[1]=BL_OPEN[2]=false;render()},
  blv:v=>{blv=v;render()},
  shadd:v=>{if(!DM)return;const c=S.chars.find(x=>x.id==v)||cur();if(!c)return;(c.sheet=c.sheet||[]).push({k:'',v:''});save();const el=$('#shr-'+c.id);if(el)el.innerHTML=sheetFieldsHTML(c,true)},
@@ -716,6 +741,8 @@ document.addEventListener('click',e=>{const mm=$('.more');if(mm&&mm.open&&!e.tar
  if(e.target.id=='modal')return ACT.close();const b=e.target.closest('[data-a]');if(b){if(b.closest('.more')&&mm)mm.open=false;ACT[b.dataset.a]?.(b.dataset.v,b)}});
 document.addEventListener('input',e=>{const t=e.target,id=t.id;
  if(t.closest('#cf'))readForm();
+ else if(id=='fichanotes'){const c=cur();if(c&&(DM||c.local)){const d=gameSheetOf(c);d.notes=t.value;c.gameSheet=d;save()}}
+ else if(t.dataset.fability!==undefined){const c=cur();if(c&&(DM||c.local)){const d=gameSheetOf(c);d.abilities[+t.dataset.fability]=t.value;c.gameSheet=d;save()}}
  else if(id=='cg'){t.value=t.value.replace(/\D/g,'')}
  else if(id=='cfav'){ed.fav=t.value;ed.favId='';favSuggest(t.value);favPrev()}
  else if(t.classList.contains('px')){PE.notes[+t.dataset.i].x=t.value}
@@ -751,6 +778,9 @@ document.addEventListener('pointermove',e=>{if(pts.has(e.pointerId))pts.set(e.po
 const endDrag=e=>{pts.delete(e.pointerId);if(pts.size<2)pz=null;if(pd&&!pts.size){pd=null;preview()}};document.addEventListener('pointerup',endDrag);document.addEventListener('pointercancel',endDrag);
 document.addEventListener('wheel',e=>{if(!e.target.closest('#pv')||!draft.art)return;e.preventDefault();draft.az=Math.max(1,Math.min(3,(draft.az||1)+(e.deltaY<0?.1:-.1)));preview()},{passive:false});
 document.addEventListener('change',async e=>{const t=e.target;
+ if(t.id=='fichachar'){const c=S.chars.find(x=>x.id==t.value);if(c){S.sel=c.id;save();render()}return}
+ if(t.dataset.fstat){const c=cur();if(!c||(!DM&&!c.local))return;const d=gameSheetOf(c);d.stats[t.dataset.fstat]=Math.min(10,Math.max(1,+t.value||1));c.gameSheet=d;save();render();return}
+ if(t.dataset.fskill){const c=cur();if(!c||(!DM&&!c.local))return;const d=gameSheetOf(c);d.skills[t.dataset.fskill]=Math.min(5,Math.max(0,+t.value||0));c.gameSheet=d;save();render();return}
  if(t.id=='f_art'&&t.files[0]){draft.art=await putImg(t.files[0],1600,.9);draft.ax=0;draft.ay=0;draft.az=1;visFix();preview()}
  else if(t.classList.contains('pt')){PE.notes[+t.dataset.i].t=t.value}
  else if(t.id=='cfile'){for(const f of t.files)ed.imgs.push(await putImg(f,900,.82));thumbs();t.value=''}
@@ -769,7 +799,7 @@ function render(){
  $$('.dmonly').forEach(b=>b.style.display=DM?'':'none');
  document.body.classList.toggle('dro',dr&&view=='decks'&&deckMode=='edit');
  $('#app').classList.toggle('wide',view=='make');
- $('#app').innerHTML=({decks:vDecks,lib:vLib,ban:vBan,patch:vPatch,sheet:vSheet,make:vMake})[view]();
+ $('#app').innerHTML=({decks:vDecks,lib:vLib,ban:vBan,patch:vPatch,sheet:vSheet,ficha:vFicha,make:vMake})[view]();
  $('#archl').innerHTML=archs().map(a=>`<option value="${esc(a)}">`).join('');
  Array.from(document.querySelectorAll('.dmo')).forEach(b=>b.style.display=((b.id=='dmb'||b.dataset.a=='expdb')?SHOWDM:DM)?'':'none');$$('.pvo').forEach(b=>b.style.display=DM?'none':'');
  hov=null;const hp=$('#hp');if(hp)hp.innerHTML='';
@@ -806,7 +836,9 @@ async function applyRemoteData(j,rawLen){
  if(!cur()&&S.chars[0])S.sel=S.chars[0].id;
  await doSave().catch(()=>{});render();if(hasNewP())toast('Novo patch: '+S.patches[0].v)}
 (async()=>{
- if(DM){try{const v=await kv.get('S');if(v)Object.assign(S,v)}catch(e){}}else{try{const v=await kv.get('P');if(v)P={chars:[],decks:{},sel:null,...v}}catch(e){};S.chars=[...P.chars];S.decks={...P.decks};S.cards=[];S.rev={items:{}};S.patches=[];S.mod={}}
+ if(DM){try{const v=await kv.get('S');if(v)Object.assign(S,v)}catch(e){}
+  if(!Object.keys((S.rev&&S.rev.items)||{}).length){try{const r=await fetch('dados.json?v='+Date.now(),{cache:'no-store'});if(r.ok){const j=await r.json(),items=j.rev&&j.rev.items;if(items&&Object.keys(items).length){S.rev={...j.rev,items};await kv.set('S',S).catch(()=>{})}}}catch(e){}}
+ }else{try{const v=await kv.get('P');if(v)P={chars:[],decks:{},sel:null,...v}}catch(e){};S.chars=[...P.chars];S.decks={...P.decks};S.cards=[];S.rev={items:{}};S.patches=[];S.mod={}}
  S.rev=S.rev&&typeof S.rev=='object'?S.rev:{items:{}};S.rev.items=S.rev.items&&typeof S.rev.items=='object'?S.rev.items:{};S.patches=Array.isArray(S.patches)?S.patches:[];S.chars=Array.isArray(S.chars)?S.chars:[];S.cards=Array.isArray(S.cards)?S.cards:[];S.decks=S.decks&&typeof S.decks=='object'?S.decks:{};S.cache=S.cache&&typeof S.cache=='object'?S.cache:{};S.cards.forEach(migCard);
  try{if(DM)await internLocal();await loadRefs()}catch(e){}
  if(!DM&&P.sel&&S.chars.some(c=>c.id==P.sel))S.sel=P.sel;if(!S.sel&&S.chars[0])S.sel=S.chars[0].id;
