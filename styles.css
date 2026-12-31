@@ -754,3 +754,33 @@ header nav>button{flex-direction:column;gap:4px;padding:7px 9px;font-size:13px;w
 .inv-add-controls{display:grid;gap:5px;width:100%;margin-top:4px}.inv-add-controls .rarsel{grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;margin:0}.inv-add-controls .rarsel button{min-width:0;min-height:29px;padding:2px;font-size:10px}.inv-add-controls .invctl{display:grid;grid-template-columns:28px minmax(30px,1fr) 28px;gap:4px;margin:0}.inv-add-controls .invctl button{min-width:0;min-height:30px;padding:2px}.inv-add-controls .invctl input{box-sizing:border-box;width:100%;min-width:0;min-height:30px;padding:2px 4px;font-size:12px;text-align:center}
 .pack-history-foot .pack-history-trash{display:none}
 @media(max-width:560px){.inv-add-controls{gap:4px}.inv-add-controls .rarsel button{min-height:25px;font-size:9px}.inv-add-controls .invctl{grid-template-columns:25px minmax(28px,1fr) 25px}.inv-add-controls .invctl button,.inv-add-controls .invctl input{min-height:27px;font-size:11px}.pack-history-head-actions .pack-history-trash{display:none}.pack-history-foot{position:sticky;bottom:0;display:grid!important;grid-template-columns:44px minmax(0,1fr);gap:8px;margin:8px 0 0;padding:8px 0 max(4px,env(safe-area-inset-bottom));border-top:1px solid var(--ln);background:var(--pn)}.pack-history-foot .pack-history-trash{display:grid;width:44px;height:44px;min-height:44px}.pack-history-foot>[data-a=close]{width:100%;min-height:44px}}
+
+/* editor de box: filtros recolhíveis, detalhes e posse */
+#app .bxtabs{display:none}
+.bxbar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}.bxbar input{width:100%;min-width:0;box-sizing:border-box}.bxbar button{white-space:nowrap;min-height:36px}
+.bxtip{margin:0;font-size:11px}.bxown{margin:2px 0 6px;font-size:12px;color:#72e49a}
+#app .bx-search-filters{grid-template-columns:repeat(2,minmax(0,1fr));margin:0}
+#app .bx-search-filters label,#app .bx-search-filters label:nth-child(n){grid-column:auto}
+#app .bx-search-filters.closed{display:none}.bxclear{align-self:end;min-height:34px}
+#app .bxform{grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;justify-items:stretch}
+#app .bxform>label:first-child,#app .bxform>p,#app .bxform>label.btn{grid-column:1/-1}
+#app .bxform>label{display:grid;gap:3px;min-width:0}#app .bxform input{width:100%;min-width:0;box-sizing:border-box}#app .bxform>p{margin:0;font-size:11px}
+#app .bxc>.has,#app .bxc>.noown{align-self:center;margin:3px 0 0}
+#app .bxhit{align-content:start}#app .bxhit>.has,#app .bxhit>.noown{margin:3px auto}
+#app .bxhit>button{cursor:pointer}
+#bxinfo{margin:8px 0;padding:10px;border:1px solid var(--ln);border-radius:8px}#bxinfo p{margin:8px 0 0;font-size:13px}#bxinfo .rarsel button{min-height:36px}#bxinfo>.dng{width:100%;margin-top:8px}
+#bxinfo>.has,#bxinfo>.noown{text-align:left;margin:0}
+@media(max-width:860px){#app .bxtabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));position:sticky;top:var(--hh,64px);z-index:5;background:var(--pn);margin-bottom:8px}
+#app .bxtabs button{min-height:40px}
+#app .bxed.tab-sel .bxpick,#app .bxed.tab-lib .bxhero,#app .bxed.tab-lib #bxsel{display:none}
+#app .bxpick .cgrid{max-height:none;overflow:visible}}
+@media(max-width:560px){#app .bxed .bxhero{grid-template-columns:minmax(0,1fr)}#app .bxed .bxhero .bxcover{justify-self:center;width:96px}#app .bxpick{padding:8px}}
+@media(max-width:560px){#mbody .cm:has(#bxinfo)>div:first-child img{display:block;width:auto;max-width:100%;max-height:36vh;margin:0 auto}}
+
+/* indicador da banlist Revenant: fica abaixo da arte, sem cobrir a carta */
+.bxart{position:relative}
+.revban{position:absolute;left:5px;top:5px;z-index:1;display:grid;place-items:center;box-sizing:border-box;width:26px;height:26px;border:2px solid #fff;border-radius:50%;font:700 14px Barlow,sans-serif;color:#fff}
+.bxhit{position:relative}.bxhit>.revban{left:8px;top:8px}
+/* lixeira na faixa da raridade, fora da arte */
+#app .bxc>.invrm{top:0;left:0;right:auto;width:30px;height:21px;border-radius:5px}
+
