@@ -480,7 +480,7 @@ function banGroupBody(f,n){const q=blq.toLowerCase(),x=banList(f).filter(y=>y.li
  return`<div class="lg sm">${x.map(y=>tile(y.c,f)).join('')}</div>`}
 function banHTML(f){f=f||bltab();if(f!=='REV'&&!BL[f])return'<p class="mu">Carregando banlist…</p>';
  const q=blq.toLowerCase(),l=banList(f).filter(x=>!q||x.c.name.toLowerCase().includes(q));
- return`<div id="sum">${BG_META.map(([n,t])=>{const cnt=l.filter(y=>y.lim==n).length,op=!!BL_OPEN[n];
+ return`<div id="sum">${BG_META.map(([n,t])=>{const cnt=l.filter(y=>y.lim==n).length,op=q?cnt>0:!!BL_OPEN[n]; // pesquisando, abre os grupos com resultado
   return`<details class="bgroup bg${n}" data-g="${n}" ${op?'open':''}><summary>${t}<small>${cnt} ${cnt==1?'carta':'cartas'} · ${op?'clique para fechar':'clique para carregar'}</small></summary><div class="bg-body">${op?banGroupBody(f,n):''}</div></details>`}).join('')}</div>`}
 function fitSum(){const s=$('#sum');if(!s)return;const W=s.clientWidth||600,H=Math.max(300,innerHeight-(s.getBoundingClientRect().top||150)-16),ns=$$('.bgroup[open]').map(g=>g.querySelectorAll('.st').length).filter(n=>n>0);
  if(!ns.length)return;
@@ -707,13 +707,19 @@ function noteHTML(t,x){let m;
  if(t=='char'&&(m=/^(.+?) foi (?:modificado \((.+)\)|(adicionado|removido))$/.exec(x)))return pnEnt('char',m[1])+pnTags(m[2]?m[2].split(', '):[m[3]=='adicionado'?'novo personagem':'removido']);
  if(t=='box'&&(m=/^Lançou a box (.+?)!?$/i.exec(x)))return`<span>Lançou a box</span>`+pnEnt('box',m[1]);
  return pnMention(t,x)}
-function patchHTML(p,open){const g={};p.notes.forEach(n=>(g[n.t]=g[n.t]||[]).push(n.x));const ks=Object.keys(PG).filter(k=>g[k]);
- return`<details class="pn" ${open?'open':''}><summary><b>Patch ${esc(p.v)}</b>${p.title?`<span class="pn-title">${esc(p.title)}</span>`:''}<small>${fdate(p.date)}</small><span class="pcs">${ks.map(k=>`<span class="pc ${k}">${g[k].length} ${PG[k].toLowerCase()}</span>`).join('')}</span></summary>
+/* destaque de patch novo: fica até o visitante abrir aquele patch */
+function pnRead(){let r;try{r=JSON.parse(localStorage.getItem('ygo-read'))}catch(e){}
+ if(!Array.isArray(r)){r=S.patches.slice(1).map(p=>p.id);if(S.patches.length)pnSave(r)} // primeira vez: só o mais recente é novo
+ return new Set(r)}
+function pnSave(r){try{localStorage.setItem('ygo-read',JSON.stringify(r))}catch(e){}}
+document.addEventListener('toggle',e=>{const d=e.target;if(d.open&&d.classList&&d.classList.contains('novo')){pnSave([...pnRead(),d.dataset.id]);d.classList.remove('novo')}},true);
+function patchHTML(p){const novo=!pnRead().has(p.id);const g={};p.notes.forEach(n=>(g[n.t]=g[n.t]||[]).push(n.x));const ks=Object.keys(PG).filter(k=>g[k]);
+ return`<details class="pn${novo?' novo':''}" data-id="${esc(p.id)}"><summary>${novo?'<em class="pn-new">Novo</em>':''}<b>Patch ${esc(p.v)}</b>${p.title?`<span class="pn-title">${esc(p.title)}</span>`:''}<small>${fdate(p.date)}</small><span class="pcs">${ks.map(k=>`<span class="pc ${k}">${g[k].length} ${PG[k].toLowerCase()}</span>`).join('')}</span></summary>
  <div class="pn-body">${p.sum?`<p class="ps">${esc(p.sum)}</p>`:''}${ks.map(k=>pnFold('pn-sec s-'+k,p.id+':'+k,pnHead('h4',PG[k],'',g[k].length),k=='ban'?patchBanHTML(g[k],p.id):`<ul class="pn-list">${g[k].map(x=>`<li>${noteHTML(k,x)}</li>`).join('')}</ul>`)).join('')}</div>
  ${DM?`<div class="row"><button data-a="pedit" data-v="${p.id}">Editar</button><button class="dng" data-a="pdelp" data-v="${p.id}">Excluir</button></div>`:''}</details>`}
 function vPatch(){const n=DM?(S.base?diffState().length:-1):0;
  return`<div class="top"><h2>Patch Notes</h2>${DM?`<div class="row"><button class="pri" data-a="pgen">Gerar patch das mudanças${n>0?' ('+n+')':''}</button><button data-a="pnew">Patch em branco</button></div>`:''}</div>
- ${reminderHTML()}${S.patches.length?S.patches.map((p,i)=>patchHTML(p,i==0)).join(''):'<div class="empty">Nenhum patch publicado ainda.</div>'}`}
+ ${reminderHTML()}${S.patches.length?S.patches.map((p,i)=>patchHTML(p)).join(''):'<div class="empty">Nenhum patch publicado ainda.</div>'}`}
 function newPatch(gen){const l=S.patches[0],m=l&&/(\d+)\.(\d+)/.exec(l.v||''),notes=gen?diffState():[];
  PE={id:null,gen,v:m?m[1]+'.'+(+m[2]+1):'1.0',date:new Date().toISOString().slice(0,10),title:gen?autoTitle(notes):'',sum:gen?autoSummary(notes):'',notes};patchModal()}
 const prowsHTML=()=>PE.notes.map((n,i)=>`<div class="prow"><select class="pt" data-i="${i}">${Object.entries(PT).map(([k,v])=>`<option value="${k}" ${k==n.t?'selected':''}>${v}</option>`).join('')}</select><input class="px" data-i="${i}" maxlength="200" value="${esc(n.x)}"><button data-a="pdel" data-v="${i}" aria-label="Remover linha">×</button></div>`).join('')||'<span class="mu">Sem linhas.</span>';
@@ -953,7 +959,7 @@ document.addEventListener('toggle',e=>{const el=e.target;
  if(el.classList&&el.classList.contains('flt')){lib.fo=el.open;return}
  if(el.classList&&el.classList.contains('bgroup')){
   const n=+el.dataset.g,body=el.querySelector('.bg-body'),sm=el.querySelector('summary small'),f=bltab();
-  BL_OPEN[n]=el.open;
+  if(!blq)BL_OPEN[n]=el.open; // a pesquisa não altera o que o usuário deixou aberto
   if(el.open){body.innerHTML=banGroupBody(f,n);hydrate();fitSoon()}
   else{body.innerHTML=''}
   if(sm){const q=blq.toLowerCase(),cnt=banList(f).filter(y=>y.lim==n&&(!q||y.c.name.toLowerCase().includes(q))).length;sm.textContent=`${cnt} ${cnt==1?'carta':'cartas'} · ${el.open?'clique para fechar':'clique para carregar'}`}}

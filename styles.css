@@ -870,3 +870,10 @@ header nav>button{flex-direction:column;gap:4px;padding:7px 9px;font-size:13px;w
 .pn-sec[open]>summary{margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid var(--ln)}
 .pn-sec{padding-block:8px}
 .bl-fmt[open]>summary,.bl-group[open]>summary{margin-bottom:8px}
+
+/* patch novo ainda não aberto */
+.pn.novo{border:2px solid var(--ac2);background:linear-gradient(90deg,#4a1016,var(--pn) 75%);animation:pn-pulse 1.6s ease-in-out infinite}
+.pn-new{font:700 13px/1 Barlow,system-ui,sans-serif;font-style:normal;background:#ffd45a;color:#1a0b00;padding:5px 9px;border-radius:var(--r)}
+.pn:not(.novo) .pn-new{display:none}
+@keyframes pn-pulse{0%,100%{box-shadow:0 0 4px 0 #ff515966}50%{box-shadow:0 0 20px 4px #ff5159cc}}
+@media (prefers-reduced-motion:reduce){.pn.novo{animation:none;box-shadow:0 0 14px 2px #ff5159aa}}
