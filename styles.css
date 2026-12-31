@@ -784,3 +784,15 @@ header nav>button{flex-direction:column;gap:4px;padding:7px 9px;font-size:13px;w
 /* lixeira na faixa da raridade, fora da arte */
 #app .bxc>.invrm{top:0;left:0;right:auto;width:30px;height:21px;border-radius:5px}
 
+
+/* pop-up da carta no celular: acima do topo do site, nome e botoes primeiro, arte proporcional a tela */
+@media(max-width:700px){
+#modal.on:not(.minimized){z-index:28}
+#mbody .cm:has(.cm-head){display:flex;flex-direction:column;align-items:stretch;gap:8px}
+#mbody .cm:has(.cm-head)>.cm-info{display:contents}
+#mbody .cm .cm-head{order:-2;top:-12px;margin:0}
+#mbody .cm .cm-head h2{margin:0;font-size:19px}
+#mbody .cm:has(.cm-head)>div:first-child{order:-1;max-width:100%;margin:0 auto}
+#mbody .cm:has(.cm-head)>div:first-child img{width:auto;max-width:100%;height:40vh;height:40dvh;max-height:380px;margin:0 auto}
+#mbody .cm-info p{margin:0}
+}
