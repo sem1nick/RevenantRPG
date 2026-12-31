@@ -877,3 +877,6 @@ header nav>button{flex-direction:column;gap:4px;padding:7px 9px;font-size:13px;w
 .pn:not(.novo) .pn-new{display:none}
 @keyframes pn-pulse{0%,100%{box-shadow:0 0 4px 0 #ff515966}50%{box-shadow:0 0 20px 4px #ff5159cc}}
 @media (prefers-reduced-motion:reduce){.pn.novo{animation:none;box-shadow:0 0 14px 2px #ff5159aa}}
+
+/* botões do inventário no celular: 2 colunas, mesma altura */
+@media(max-width:700px){#app[data-view=inv] .top .row{display:grid;width:100%;grid-auto-flow:row;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch}#app[data-view=inv] .top .row button:last-child:nth-child(odd){grid-column:1/-1}}
