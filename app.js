@@ -600,7 +600,7 @@ async function importTexts(texts){let nw=0,up=0;
 async function readDir(h){const out=[];for await(const[n,e]of h.entries())if(e.kind=='file'&&/\.json$/i.test(n))out.push(await(await e.getFile()).text());return out}
 
 /* ---------- patch notes ---------- */
-const PT={new:'Nova carta',ban:'Banlist',edit:'Carta editada',char:'Personagem',box:'Box',misc:'Outros'},PG={new:'Novas cartas',ban:'Banlist',edit:'Cartas editadas',char:'Personagens',box:'Boxes',misc:'Outros'};
+const PT={new:'Nova carta',ban:'Banlist',edit:'Carta editada',char:'Personagem',box:'Box',misc:'Outros'},PG={box:'Boxes',char:'Personagens',misc:'Outros',new:'Novas cartas',edit:'Cartas editadas',ban:'Banlist'};
 const CF=['name','frame','race','attr','level','atk','def','abil','pend','scale','arch','limit','desc','ptext'];
 const CL={frame:'categoria',race:'tipo',attr:'atributo',level:'nível',atk:'ATK',def:'DEF',abil:'habilidade',scale:'escala',arch:'arquétipo',limit:'limite'};
 const ALT={name:'nome alterado',desc:'efeito alterado',ptext:'efeito de pêndulo alterado',pend:'pêndulo alterado',arrows:'setas alteradas',art:'arte alterada'};
@@ -609,7 +609,7 @@ const STN=['Proibida','Limitada','Semi-Limitada'];
 const csig=c=>{const o={};CF.forEach(k=>o[k]=c[k]==null?'':c[k]);o.arrows=(c.arrows||[]).join(',');o.art=(c.art||'')+'|'+(c.ax||0)+','+(c.ay||0)+','+(c.az||1);return o};
 const chsig=c=>{const d=S.decks[c.id]||{main:[],extra:[]};return{name:c.name||'',age:c.age||'',nick:c.nick||c.title||'',arch:c.arch||'',phrase:c.phrase||'',fav:c.fav||'',lore:c.lore||'',imgs:(c.imgs||[]).join(','),deck:[...d.main].sort().join(',')+'|'+[...d.extra].sort().join(','),fmt:d.fmt||'',sheet:(c.sheet||[]).map(r=>r.k+'='+r.v).join(';'),gameSheet:JSON.stringify(c.gameSheet||{})}};
 function snapState(){const cards={},chars={},rev={};S.cards.forEach(c=>cards[c.id]=csig(c));S.chars.forEach(c=>chars[c.id]=chsig(c));
- Object.entries((S.rev&&S.rev.items)||{}).forEach(([id,it])=>{const k=getCard(id)||it.c;rev[id]={lim:it.lim,n:k?k.name:id}});return{cards,chars,rev}}
+ Object.entries((S.rev&&S.rev.items)||{}).forEach(([id,it])=>{const k=getCard(id)||it.c;rev[id]={lim:it.lim,n:k?k.name:id}});const bxs={};(S.boxes||[]).forEach(b=>bxs[b.id]=b.name||'(sem nome)');return{cards,chars,rev,boxes:bxs}}
 const lst=(a,max)=>{max=max||4;const x=a.length>max?[...a.slice(0,max),'mais '+(a.length-max)]:a;return x.length>1?x.slice(0,-1).join(', ')+' e '+x[x.length-1]:(x[0]||'')};
 const pl=(n,s1,p)=>n+' '+(n==1?s1:p);
 function diffState(){const B=S.base,N=[];if(!B)return N;const cur=snapState();
@@ -618,15 +618,16 @@ function diffState(){const B=S.base,N=[];if(!B)return N;const cur=snapState();
   if(ch.length)N.push({t:'edit',x:`${n.name}: ${ch.join('; ')}`,m:{k:'edit',n:n.name,f:fk}})}
  for(const id in B.cards)if(!cur.cards[id])N.push({t:'edit',x:`${B.cards[id].name}: carta removida`,m:{k:'delc',n:B.cards[id].name}});
  const R=cur.rev;for(const id in R){const o=B.rev[id];if(!o)N.push({t:'ban',x:`${R[id].n} entrou na banlist Revenant (${STN[R[id].lim]})`,m:{k:'rev',a:'in',n:R[id].n}});else if(o.lim!=R[id].lim)N.push({t:'ban',x:`${R[id].n}: ${STN[o.lim]} → ${STN[R[id].lim]} na banlist Revenant`,m:{k:'rev',a:'chg',n:R[id].n,from:STN[o.lim],to:STN[R[id].lim]}})}
- for(const id in B.rev)if(!R[id])N.push({t:'ban',x:`${B.rev[id].n} saiu da banlist Revenant`,m:{k:'rev',a:'out',n:B.rev[id].n}});
+ for(const id in B.rev)if(!R[id])N.push({t:'ban',x:`${B.rev[id].n} saiu da banlist Revenant (era ${STN[B.rev[id].lim]})`,m:{k:'rev',a:'out',n:B.rev[id].n}});
  for(const id in cur.chars){const n=cur.chars[id],o=B.chars[id];if(!o){N.push({t:'char',x:`${n.name} foi adicionado`,m:{k:'char',a:'add',n:n.name,f:[]}});continue}const ch=Object.keys(CHL).filter(k=>o[k]!==n[k]).map(k=>CHL[k]);if(ch.length)N.push({t:'char',x:`${n.name} foi modificado (${ch.join(', ')})`,m:{k:'char',a:'mod',n:n.name,f:ch}})}
  for(const id in B.chars)if(!cur.chars[id])N.push({t:'char',x:`${B.chars[id].name} foi removido`,m:{k:'char',a:'del',n:B.chars[id].name,f:[]}});
- return[...N,...(S.pendBL||[]).map(p=>typeof p=='string'?{t:'ban',x:p}:p)]}
+ if(B.boxes)for(const id in cur.boxes)if(!B.boxes[id])N.push({t:'box',x:`Lançou a box ${cur.boxes[id]}!`,m:{k:'box',n:cur.boxes[id]}});
+ const ord=Object.keys(PG);return[...N,...(S.pendBL||[]).map(p=>typeof p=='string'?{t:'ban',x:p}:p)].sort((a,b)=>ord.indexOf(a.t)-ord.indexOf(b.t))}
 const pendN=()=>DM&&S.base?diffState().length:0;
 function noteBL(f,d){const sn=S.blSnap=S.blSnap||{},old=sn[f],cur={};d.forEach(c=>{cur[c.id]={n:c.name,s:c.ban[f]}});
  if(old){const out=[],P=(x,m)=>out.push({t:'ban',x,m:{k:'off',f,...m}});
   for(const id in cur){if(!old[id])P(`Banlist ${f}: ${cur[id].n} entrou (${BANPT[cur[id].s]})`,{a:'in',n:cur[id].n});else if(old[id].s!=cur[id].s)P(`Banlist ${f}: ${cur[id].n} passou de ${BANPT[old[id].s]} para ${BANPT[cur[id].s]}`,{a:'chg',n:cur[id].n,from:BANPT[old[id].s],to:BANPT[cur[id].s]})}
-  for(const id in old)if(!cur[id])P(`Banlist ${f}: ${old[id].n} saiu da lista`,{a:'out',n:old[id].n});
+  for(const id in old)if(!cur[id])P(`Banlist ${f}: ${old[id].n} saiu da lista (era ${BANPT[old[id].s]})`,{a:'out',n:old[id].n});
   if(out.length){S.pendBL=[...(S.pendBL||[]),...out];toast('A banlist '+f+' mudou: veja em Patch Notes.')}}
  sn[f]=cur;save()}
 /* entendimento automático do que foi feito: texto sugerido ao mestre (serve de lembrete e de resumo do patch) */
@@ -641,19 +642,74 @@ function autoSummary(N){const by=k=>N.filter(n=>n.m&&n.m.k==k).map(n=>n.m),out=[
  ban(by('rev'),'Banlist Revenant');const off=by('off');['TCG','OCG'].forEach(f=>ban(off.filter(m=>m.f==f),'Banlist '+f));
  const ch=by('char');if(ch.length){const a=ch.filter(m=>m.a=='add').map(m=>m.n),mo=ch.filter(m=>m.a=='mod').map(m=>`${m.n} (${m.f.join(', ')})`),d=ch.filter(m=>m.a=='del').map(m=>m.n),p=[];
   if(a.length)p.push((a.length>1?'adicionados ':'adicionado ')+lst(a,3));if(mo.length)p.push((mo.length>1?'modificados ':'modificado ')+lst(mo,3));if(d.length)p.push((d.length>1?'removidos ':'removido ')+lst(d,3));out.push(`Personagens: ${p.join('; ')}.`)}
- return out.join(' ')}
+ const ci=out.findIndex(s=>s.startsWith('Personagens:'));if(ci>0)out.unshift(...out.splice(ci,1));
+ return[...by('box').map(m=>`Lançou a box ${m.n}!`),...out].join(' ')}
 function autoTitle(N){const k=new Set(N.filter(n=>n.m).map(n=>n.m.k)),t=[],nw=N.filter(n=>n.m&&n.m.k=='new');
  if(nw.length){const a=[...new Set(nw.map(n=>n.m.a).filter(Boolean))];t.push(a.length?'Novidades de '+lst(a,2):'Novas cartas')}
- if(k.has('rev')||k.has('off'))t.push('banlist');if(k.has('edit')||k.has('delc'))t.push('ajustes');if(k.has('char'))t.push('personagens');
+ if(k.has('rev')||k.has('off'))t.push('banlist');if(k.has('edit')||k.has('delc'))t.push('ajustes');if(k.has('char'))t.unshift('personagens');if(k.has('box'))t.unshift('nova box');
  const r=t.join(' + ');return r.charAt(0).toUpperCase()+r.slice(1)}
 function reminderHTML(){if(!DM)return'';if(!S.base)return'<div class="rem"><b>Lembrete automático</b><p>Ainda não há ponto de partida para comparar. Ao gerar o primeiro patch você escolhe como começar.</p></div>';
  const N=diffState(),l=S.patches[0];if(!N.length)return`<div class="rem ok"><b>Lembrete automático</b><p>Nenhuma mudança desde o último patch${l?' (Patch '+esc(l.v)+')':''}.</p></div>`;
  const t=autoTitle(N);return`<div class="rem"><b>Lembrete automático: ${pl(N.length,'mudança sem patch','mudanças sem patch')}</b><p>${esc(autoSummary(N))}</p>${t?`<p class="mu small">Sugestão de título: <i>${esc(t)}</i></p>`:''}</div>`}
 const fdate=d=>d?d.split('-').reverse().join('/'):'';
 const latestP=()=>S.patches[0]&&S.patches[0].id,hasNewP=()=>latestP()&&latestP()!==localStorage.getItem('ygo-seen');
+/* Banlist: o número é a quantidade de cópias permitidas (3 = fora da lista) */
+const BLN={Proibida:0,Limitada:1,'Semi-Limitada':2},BLG=[['Proibidas','0 cópias'],['Limitadas','1 cópia'],['Semi-limitadas','2 cópias'],['Liberadas','3 cópias']];
+const BLS='(Proibida|Limitada|Semi-Limitada)';
+const BLR=[
+ [new RegExp(`^(.+) entrou na banlist Revenant \\(${BLS}\\)$`),m=>({f:'Revenant',n:m[1],de:3,para:BLN[m[2]]})],
+ [new RegExp(`^(.+): ${BLS} → ${BLS} na banlist Revenant$`),m=>({f:'Revenant',n:m[1],de:BLN[m[2]],para:BLN[m[3]]})],
+ [new RegExp(`^(.+) saiu da banlist Revenant(?: \\(era ${BLS}\\))?$`),m=>({f:'Revenant',n:m[1],de:BLN[m[2]],para:3})],
+ [new RegExp(`^Banlist (TCG|OCG): (.+) entrou \\(${BLS}\\)$`),m=>({f:m[1],n:m[2],de:3,para:BLN[m[3]]})],
+ [new RegExp(`^Banlist (TCG|OCG): (.+) passou de ${BLS} para ${BLS}$`),m=>({f:m[1],n:m[2],de:BLN[m[3]],para:BLN[m[4]]})],
+ [new RegExp(`^Banlist (TCG|OCG): (.+) saiu da lista(?: \\(era ${BLS}\\))?$`),m=>({f:m[1],n:m[2],de:BLN[m[3]],para:3})]];
+/* lê o texto da linha (funciona também com patches já salvos); texto escrito à mão volta null */
+function parseBL(x){for(const[r,f]of BLR){const m=r.exec(x.trim());if(m)return f(m)}return null}
+const pnHead=(tag,title,sub,n)=>`<${tag}><span>${title}</span>${sub?`<em>${sub}</em>`:''}<b class="pn-n">${n}</b></${tag}>`;
+/* categorias recolhíveis; lembra o que foi fechado enquanto a página está aberta */
+const PNC=new Set();
+const pnFold=(cls,key,head,body)=>`<details class="pn-fold ${cls}" data-k="${esc(key)}" ${PNC.has(key)?'':'open'}><summary>${head}</summary>${body}</details>`;
+document.addEventListener('toggle',e=>{const d=e.target;if(d.classList&&d.classList.contains('pn-fold'))PNC[d.open?'delete':'add'](d.dataset.k)},true);
+function blRow(c){const de=c.de===undefined?'—':c.de;
+ return`<li>${pnEnt('card',c.n)}<span class="bl-chg to${c.para}" role="img" aria-label="de ${c.de===undefined?'limite não registrado':de} para ${c.para} cópias"><s>${de}</s><i>&gt;</i><strong>${c.para}</strong></span></li>`}
+function patchBanHTML(list,pid){const fm={},free=[];list.forEach(x=>{const c=parseBL(x);if(c)(fm[c.f]=fm[c.f]||[]).push(c);else free.push(x)});
+ const fs=['Revenant','TCG','OCG'].filter(f=>fm[f]);
+ return`${fs.map(f=>pnFold('bl-fmt',pid+':'+f,`<h5>Banlist ${f}</h5>`,BLG.map(([t,sub],i)=>{const l=fm[f].filter(c=>c.para===i).sort((a,b)=>a.n.localeCompare(b.n));return l.length?pnFold('bl-group to'+i,pid+':'+f+':'+i,pnHead('h6',t,sub,l.length),`<ul class="bl-list">${l.map(blRow).join('')}</ul>`):''}).join(''))).join('')}
+ ${free.length?`<ul class="pn-list">${free.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:''}`}
+/* cartas, personagens e boxes citados no patch: miniatura + nome clicável */
+const pnKey=n=>String(n||'').trim().toLowerCase();
+function pnCard(n){const k=pnKey(n),eq=c=>c&&pnKey(c.name)===k;
+ let c=S.cards.find(eq)||Object.entries((S.rev&&S.rev.items)||{}).map(([id,it])=>getCard(id)||it.c).find(eq)||Object.values(S.cache||{}).find(eq)||Object.values(BL).flat().find(eq);
+ if(!c&&DBM){const d=DBM.find(eq);if(d)c=inf(d)}return c||null}
+const pnFind=(type,n)=>type=='card'?pnCard(n):(type=='char'?S.chars:boxes()).find(x=>pnKey(x.name)===pnKey(n))||null;
+function pnThumb(type,o){if(!o)return'<i>?</i>';if(type=='card')return plain(cimg(o,false,true));if(type=='box')return boxCover(o);
+ const u=o.imgs&&o.imgs.length?imgUrl(o.imgs[Math.min(o.i||0,o.imgs.length-1)]):'';return u?`<img src="${esc(u)}" alt="">`:`<i>${esc((o.name||'?')[0])}</i>`}
+function pnEnt(type,n){const o=pnFind(type,n);if(!o&&type!='card')return`<b>${esc(n)}</b>`;
+ return`<button type="button" class="pn-ent pn-${type}" data-a="pnopen" data-t="${type}" data-v="${esc(n)}"${o?'':' data-miss'}><span class="pn-thumb" aria-hidden="true">${pnThumb(type,o)}</span><b>${esc(n)}</b></button>`}
+/* cartas oficiais ainda não carregadas: busca a base uma vez e completa as miniaturas */
+function pnFill(){if(!$('.pn-ent[data-miss]'))return;loadDB().then(()=>{$$('.pn-ent[data-miss]').forEach(b=>{const c=pnCard(b.dataset.v);if(c){b.querySelector('.pn-thumb').innerHTML=pnThumb('card',c);b.removeAttribute('data-miss')}});hydrate()}).catch(()=>{})}
+async function pnOpen(v,el){const t=el.dataset.t;let o=pnFind(t,v);
+ if(!o&&t=='card'){try{await loadDB()}catch{}o=pnCard(v)}
+ if(!o)return toast('Não encontrei mais: '+v);
+ if(t=='char')return openProfile(o.id);
+ if(t=='card'){if(!getCard(o.id))S.cache[o.id]=o;return showCard(o.id)}
+ const list=(o.cards||[]).map(e=>getCard(e.id)).filter(Boolean);
+ modal(`<div class="pn-boxm"><div class="bh"><h2>${esc(o.name)}</h2><button class="x" data-a="close" aria-label="Fechar">×</button></div><div class="pn-boxcover">${boxCover(o)}</div><p class="mu">${list.length} cartas na box</p><div class="pn-boxgrid">${list.map(c=>cimg(c)).join('')}</div><button class="pri" data-a="pnbox" data-v="${esc(o.id)}">Abrir box</button></div>`);hydrate()}
+/* linha escrita à mão: procura um nome conhecido dentro do texto */
+function pnMention(t,x){const low=pnKey(x),all=[...boxes().map(o=>['box',o.name]),...S.chars.map(o=>['char',o.name]),...S.cards.map(o=>['card',o.name])].filter(([,n])=>n&&n.length>2&&low.includes(pnKey(n)));
+ all.sort((a,b)=>(b[0]==t)-(a[0]==t)||b[1].length-a[1].length);if(!all[0])return esc(x);const n=all[0][1],i=x.toLowerCase().indexOf(n.trim().toLowerCase()),a=x.slice(0,i).trim(),z=x.slice(i+n.trim().length).trim();
+ return(a?`<span>${esc(a)}</span>`:'')+pnEnt(...all[0])+(z?`<span>${esc(z)}</span>`:'')}
+const pnTags=a=>`<span class="pn-tags">${a.map(v=>`<span>${esc(v)}</span>`).join('')}</span>`;
+function noteHTML(t,x){let m;
+ if(t=='new'){m=/^(.*\S) \(([^()]+)\)$/.exec(x);const n=m?m[1]:x.trim();if(m||pnCard(n))return pnEnt('card',n)+(m?pnTags([m[2]]):'')}
+ if(t=='edit'){if((m=/^(.+?): carta removida$/.exec(x)))return`<b>${esc(m[1])}</b>`+pnTags(['carta removida']);
+  if((m=/^(.+?): ((?:(?:categoria|tipo|atributo|nível|ATK|DEF|habilidade|escala|arquétipo|limite) |nome alterado|efeito |pêndulo |setas |arte ).*)$/.exec(x)))return pnEnt('card',m[1])+pnTags(m[2].split('; '))}
+ if(t=='char'&&(m=/^(.+?) foi (?:modificado \((.+)\)|(adicionado|removido))$/.exec(x)))return pnEnt('char',m[1])+pnTags(m[2]?m[2].split(', '):[m[3]=='adicionado'?'novo personagem':'removido']);
+ if(t=='box'&&(m=/^Lançou a box (.+?)!?$/i.exec(x)))return`<span>Lançou a box</span>`+pnEnt('box',m[1]);
+ return pnMention(t,x)}
 function patchHTML(p,open){const g={};p.notes.forEach(n=>(g[n.t]=g[n.t]||[]).push(n.x));const ks=Object.keys(PG).filter(k=>g[k]);
- return`<details class="pn" ${open?'open':''}><summary><b>Patch ${esc(p.v)}</b>${p.title?`<span>${esc(p.title)}</span>`:''}<small>${fdate(p.date)}</small><span class="pcs">${ks.map(k=>`<span class="pc ${k}">${g[k].length} ${PG[k].toLowerCase()}</span>`).join('')}</span></summary>
- ${p.sum?`<p class="ps">${esc(p.sum)}</p>`:''}<div class="pg">${ks.map(k=>`<section><h4>${PG[k]}</h4><ul>${g[k].map(x=>`<li>${esc(x)}</li>`).join('')}</ul></section>`).join('')}</div>
+ return`<details class="pn" ${open?'open':''}><summary><b>Patch ${esc(p.v)}</b>${p.title?`<span class="pn-title">${esc(p.title)}</span>`:''}<small>${fdate(p.date)}</small><span class="pcs">${ks.map(k=>`<span class="pc ${k}">${g[k].length} ${PG[k].toLowerCase()}</span>`).join('')}</span></summary>
+ <div class="pn-body">${p.sum?`<p class="ps">${esc(p.sum)}</p>`:''}${ks.map(k=>pnFold('pn-sec s-'+k,p.id+':'+k,pnHead('h4',PG[k],'',g[k].length),k=='ban'?patchBanHTML(g[k],p.id):`<ul class="pn-list">${g[k].map(x=>`<li>${noteHTML(k,x)}</li>`).join('')}</ul>`)).join('')}</div>
  ${DM?`<div class="row"><button data-a="pedit" data-v="${p.id}">Editar</button><button class="dng" data-a="pdelp" data-v="${p.id}">Excluir</button></div>`:''}</details>`}
 function vPatch(){const n=DM?(S.base?diffState().length:-1):0;
  return`<div class="top"><h2>Patch Notes</h2>${DM?`<div class="row"><button class="pri" data-a="pgen">Gerar patch das mudanças${n>0?' ('+n+')':''}</button><button data-a="pnew">Patch em branco</button></div>`:''}</div>
@@ -718,6 +774,7 @@ const ACT={
  invbackup:()=>downloadInventoryBackup(),
  invdel:v=>{const o=S.inv?.[v];if(!o)return;const c=getCard(v);removeInvRarity(o);if(--o.n<=0){if(o.c)S.cache[v]=o.c;delete S.inv[v]}save();invBtns(v);if(c)toast(c.name+' retirada do inventário.')},
  menu:()=>{const h=$('header'),open=h.classList.toggle('menuopen'),b=$('#menutoggle');b?.setAttribute('aria-expanded',String(open));b?.setAttribute('aria-label',open?'Fechar menu':'Abrir menu')},
+ pnopen:(v,b)=>pnOpen(v,b),pnbox:v=>{ACT.close();boxId=v;view='box';render();scrollTo(0,0)},
  closemenu:()=>{const h=$('header');h.classList.remove('menuopen');$('#menutoggle')?.setAttribute('aria-expanded','false');$('#menutoggle')?.setAttribute('aria-label','Abrir menu')},
  home:()=>{if(invAdd&&!invMin){invAdd=false;forgetMinimized('inv')}if(invUndoOpen&&!invUndoMin){invUndoOpen=false;forgetMinimized('undo')}clearPageSearch();ACT.closemenu();closeProfile();if(dr)dmin=true;dr=!!dmin;if(dmin)rememberMinimized('deck');deckMode='list';view='home';render()},
  homefeature:v=>{if(!DM)return;S.homeFeatured=Array.isArray(S.homeFeatured)?S.homeFeatured:[];S.homeFeatured.includes(String(v))?S.homeFeatured=S.homeFeatured.filter(x=>x!=v):S.homeFeatured.unshift(String(v));S.homeFeatured=S.homeFeatured.slice(0,8);save();render()},
@@ -1054,7 +1111,7 @@ function render(){
  $('#archl').innerHTML=archs().map(a=>`<option value="${esc(a)}">`).join('');
  Array.from(document.querySelectorAll('.dmo')).forEach(b=>b.style.display=((b.id=='dmb'||b.dataset.a=='expdb')?SHOWDM:DM)?'':'none');$$('.pvo').forEach(b=>b.style.display=DM?'none':'');
  hov=null;const hp=$('#hp');if(hp)hp.innerHTML='';
- if(view=='patch'&&latestP())localStorage.setItem('ygo-seen',latestP());
+ if(view=='patch'){pnFill();if(latestP())localStorage.setItem('ygo-seen',latestP())}
  $('nav [data-v=patch]').classList.toggle('nw',(DM?pendN()>0:!!hasNewP())&&view!='patch');
  $('#app').dataset.view=view;if(view=='make')syncForm();if(view=='box'&&bx&&DM)bxSearch();if(view=='ban')loadBan();
  if(revEdit()&&!S.revInit&&!Object.keys((S.rev&&S.rev.items)||{}).length){S.revInit=true;save()}
