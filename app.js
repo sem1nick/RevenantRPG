@@ -688,12 +688,14 @@ function pnEnt(type,n){const o=pnFind(type,n);if(!o&&type!='card')return`<b>${es
  return`<button type="button" class="pn-ent pn-${type}" data-a="pnopen" data-t="${type}" data-v="${esc(n)}"${o?'':' data-miss'}><span class="pn-thumb" aria-hidden="true">${pnThumb(type,o)}</span><b>${esc(n)}</b></button>`}
 /* cartas oficiais ainda não carregadas: busca a base uma vez e completa as miniaturas */
 function pnFill(){if(!$('.pn-ent[data-miss]'))return;loadDB().then(()=>{$$('.pn-ent[data-miss]').forEach(b=>{const c=pnCard(b.dataset.v);if(c){b.querySelector('.pn-thumb').innerHTML=pnThumb('card',c);b.removeAttribute('data-miss')}});hydrate()}).catch(()=>{})}
+/* amostragem da box nos patch notes: Monstro > Ritual > Fusão > Synchro > XYZ > Link > Magia > Armadilha (normal e efeito contam como Monstro) */
+const PNRANK={ritual:1,fusao:2,sincro:3,xyz:4,link:5,magia:6,armadilha:7},pnRank=c=>PNRANK[c.frame]||0;
 async function pnOpen(v,el){const t=el.dataset.t;let o=pnFind(t,v);
  if(!o&&t=='card'){try{await loadDB()}catch{}o=pnCard(v)}
  if(!o)return toast('Não encontrei mais: '+v);
  if(t=='char')return openProfile(o.id);
  if(t=='card'){if(!getCard(o.id))S.cache[o.id]=o;return showCard(o.id)}
- const list=(o.cards||[]).map(e=>getCard(e.id)).filter(Boolean);
+ const list=(o.cards||[]).map(e=>getCard(e.id)).filter(Boolean).sort((a,b)=>pnRank(a)-pnRank(b));
  modal(`<div class="pn-boxm"><div class="bh"><h2>${esc(o.name)}</h2><button class="x" data-a="close" aria-label="Fechar">×</button></div><div class="pn-boxcover">${boxCover(o)}</div><p class="mu">${list.length} cartas na box</p><div class="pn-boxgrid">${list.map(c=>cimg(c)).join('')}</div><button class="pri" data-a="pnbox" data-v="${esc(o.id)}">Abrir box</button></div>`);hydrate()}
 /* linha escrita à mão: procura um nome conhecido dentro do texto */
 function pnMention(t,x){const low=pnKey(x),all=[...boxes().map(o=>['box',o.name]),...S.chars.map(o=>['char',o.name]),...S.cards.map(o=>['card',o.name])].filter(([,n])=>n&&n.length>2&&low.includes(pnKey(n)));
